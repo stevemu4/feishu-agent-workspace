@@ -1,0 +1,8 @@
+node_modules/
+.npm-cache/
+.pm2/
+runtime/
+.env
+bot-config.env
+.DS_Store
+*.log
