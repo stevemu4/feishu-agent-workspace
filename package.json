@@ -1,0 +1,20 @@
+{
+  "name": "project-progress-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node --experimental-strip-types src/cli/demo.ts",
+    "feishu": "node --experimental-strip-types src/feishu/main.ts",
+    "sim": "node --experimental-strip-types src/cli/simulator.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test --experimental-strip-types test/*.test.ts"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.67.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "typescript": "^5.9.3"
+  }
+}
