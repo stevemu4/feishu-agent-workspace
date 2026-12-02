@@ -1,0 +1,237 @@
+/* Surfaces share one palette. Only sibling top-level panels get a backdrop filter. */
+:root {
+  --paper:#eff4f1; --sheet:#fbfdfb; --ink:#112a22; --ink-2:#394f46; --ink-3:#53685e;
+  --brand:#0fa958; --accent:#146745; --active:#112a22; --active-ink:#fff;
+  --rule:rgba(17,42,34,.12); --glass:rgba(255,255,255,.76); --glass-strong:rgba(253,255,253,.9);
+  --well:rgba(19,68,43,.045); --edge:rgba(255,255,255,.92);
+  --elevation:inset 0 1px var(--edge), 0 8px 28px -18px rgba(15,52,34,.22),0 2px 5px rgba(15,52,34,.035);
+  --ok:#086637; --wait:#725900; --warn:#884800; --down:#a52e25;
+  --f-ok:#18b362; --f-wait:#d5b23d; --f-warn:#ec8b29; --f-down:#d74639; --f-gap:rgba(17,42,34,.12);
+  --hero-ok:linear-gradient(112deg,#c9f0d9e8,#edf9eee6);
+  --hero-warn:linear-gradient(112deg,#f4d661e8,#f9e99dcf);
+  --hero-wait:linear-gradient(112deg,#efe09de6,#f8f1dace);
+  --hero-bad:linear-gradient(112deg,#f8d7cfe6,#fae9e3dd);
+  --mist:radial-gradient(ellipse at 6% 0%,#15a55b1d,transparent 46%),radial-gradient(ellipse at 96% 12%,#f8d75c21,transparent 40%),radial-gradient(ellipse at 52% 108%,#449b8214,transparent 55%);
+}
+:root[data-theme=dark]{
+  --paper:#0b1210; --sheet:#17271f; --ink:#edf4f0; --ink-2:#bfcec5; --ink-3:#a3b6ab;
+  --brand:#24c76e; --accent:#93e1af; --active:#e8f3ee; --active-ink:#10251a;
+  --rule:rgba(222,245,230,.14); --glass:rgba(23,37,30,.8); --glass-strong:rgba(25,41,32,.95);
+  --well:rgba(194,237,209,.055); --edge:rgba(238,255,245,.11);
+  --elevation:inset 0 1px var(--edge),0 10px 30px -18px rgba(0,0,0,.52);
+  --ok:#85df9f; --wait:#ebd278; --warn:#ffc180; --down:#ffa99b;
+  --f-ok:#27b36a; --f-wait:#b99c40; --f-warn:#df902e; --f-down:#e26b5a; --f-gap:rgba(210,239,224,.12);
+  --hero-ok:linear-gradient(112deg,#184731e8,#172c22ea);
+  --hero-warn:linear-gradient(112deg,#504623eb,#353621e6);
+  --hero-wait:linear-gradient(112deg,#403d24eb,#2b3428e6);
+  --hero-bad:linear-gradient(112deg,#552e2bea,#362423e6);
+  --mist:radial-gradient(ellipse at 6% 0%,#24c76e23,transparent 46%),radial-gradient(ellipse at 96% 12%,#eacd4e12,transparent 40%),radial-gradient(ellipse at 52% 108%,#2c9a7716,transparent 55%);
+}
+@media(prefers-color-scheme:dark){
+ :root:not([data-theme=light]){
+  --paper:#0b1210; --sheet:#17271f; --ink:#edf4f0; --ink-2:#bfcec5; --ink-3:#a3b6ab;
+  --brand:#24c76e; --accent:#93e1af; --active:#e8f3ee; --active-ink:#10251a;
+  --rule:rgba(222,245,230,.14); --glass:rgba(23,37,30,.8); --glass-strong:rgba(25,41,32,.95);
+  --well:rgba(194,237,209,.055); --edge:rgba(238,255,245,.11);
+  --elevation:inset 0 1px var(--edge),0 10px 30px -18px rgba(0,0,0,.52);
+  --ok:#85df9f; --wait:#ebd278; --warn:#ffc180; --down:#ffa99b;
+  --f-ok:#27b36a; --f-wait:#b99c40; --f-warn:#df902e; --f-down:#e26b5a; --f-gap:rgba(210,239,224,.12);
+  --hero-ok:linear-gradient(112deg,#184731e8,#172c22ea);
+  --hero-warn:linear-gradient(112deg,#504623eb,#353621e6);
+  --hero-wait:linear-gradient(112deg,#403d24eb,#2b3428e6);
+  --hero-bad:linear-gradient(112deg,#552e2bea,#362423e6);
+  --mist:radial-gradient(ellipse at 6% 0%,#24c76e23,transparent 46%),radial-gradient(ellipse at 96% 12%,#eacd4e12,transparent 40%),radial-gradient(ellipse at 52% 108%,#2c9a7716,transparent 55%);
+ }
+}
+.agentOps {position:relative;isolation:isolate;background:var(--paper)}
+.agentOps::before {content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--mist)}
+.agentOps :is(.verdict,.resources,.lane,.costs,.login) {
+  background:var(--glass);border:1px solid var(--rule);border-radius:22px;
+  box-shadow:var(--elevation);-webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%);
+}
+.agentOps .topbar {
+  position:sticky;z-index:30;top:0;max-width:none;height:68px;display:grid;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:16px;
+  padding:0 max(26px,calc((100vw - 1184px)/2));background:var(--glass-strong);
+  -webkit-backdrop-filter:blur(24px) saturate(170%);backdrop-filter:blur(24px) saturate(170%);
+  box-shadow:inset 0 -1px var(--edge);
+}
+.agentOps .brand {width:fit-content;gap:10px}
+.agentOps .brandmark {display:block;width:36px;height:36px;flex:none}
+.brandType {display:grid;gap:3px;line-height:1}
+.brandWordmark {display:block;width:82px;height:12px;background:currentColor;mask:url(/linlee-wordmark.png) left center/contain no-repeat}
+.brandType small {font:600 9px/1.1 -apple-system,sans-serif;color:var(--ink-3);letter-spacing:.14em}
+.agentOps .topbar nav {height:44px;padding:3px;border:1px solid var(--rule);border-radius:40px;background:var(--well);isolation:isolate}
+.agentOps .topbar nav a {position:relative;z-index:1;padding:0 16px;border:0;margin:0;font-size:14px;white-space:nowrap}
+.agentOps .topbar nav a[aria-current=page] {color:var(--active-ink)}
+.agentOps .topbar nav::after {inset:3px auto 3px 3px;width:calc((100% - 6px)/3);height:auto;border-radius:40px;background:var(--active);box-shadow:inset 0 1px #ffffff22}
+.agentOps .who {justify-self:end;gap:6px}
+.agentOps .who button,.agentOps .refresh {border-radius:22px;background:var(--glass);color:var(--ink-2)}
+.agentOps .monitorPage {max-width:1236px;padding:22px 26px 34px;margin-inline:auto;animation:none}
+.agentOps .verdict {padding:24px 26px;margin:0}
+.agentOps .verdict.tone-ok {background:var(--hero-ok);--tone:var(--brand)}
+.agentOps .verdict.tone-warn {background:var(--hero-warn);--tone:var(--warn)}
+.agentOps .verdict.tone-wait {background:var(--hero-wait);--tone:var(--wait)}
+.agentOps .verdict.tone-bad {background:var(--hero-bad);--tone:var(--down);color:var(--down)}
+.agentOps .verdictHead {align-items:center}
+.agentOps .verdictText {max-width:unset;font-size:clamp(22px,2.05vw,31px);font-weight:650;line-height:1.65;letter-spacing:-.035em;text-wrap:pretty}
+.agentOps .verdictText::before {width:.32em;height:.32em;border-radius:50%;vertical-align:.2em}
+.agentOps .verdictText a {display:inline-block;padding:0 .35em;border-radius:.55em;background:color-mix(in srgb,var(--ink) 7%,transparent);text-decoration:none;line-height:1.45;color:var(--ink)}
+.agentOps .verdictText a::after {content:'↗';font:500 .52em/1 system-ui;vertical-align:super;margin-left:.16em}
+.agentOps .verdictText a:hover {background:color-mix(in srgb,var(--ink) 14%,transparent)}
+.agentOps .refresh[data-done=true] {color:var(--ok)}
+.agentOps .pulseLine {margin-top:10px;gap:5px 10px;font-size:13px}
+.agentOps .pulseLine .pulse {margin:0}.agentOps .pulseLine .muted {color:var(--ink-2)}
+.agentOps .sectionHead {border:0;padding:0;margin:0 0 14px}
+.agentOps .sectionHead h2,.agentOps .costHead h2 {font-size:20px;line-height:1.4;letter-spacing:-.035em}
+.agentOps .resources,.agentOps .costs {margin:20px 0 0;padding:20px 23px}
+.agentOps .resources .sectionHead {margin:0;padding:0}
+.agentOps .resources .sectionHead h2::before {content:'';display:inline-block;vertical-align:-.02em;margin-right:9px;width:4px;height:.8em;border-radius:4px;background:var(--brand)}
+.agentOps .resources .sectionHead p {background:var(--well);padding:3px 10px;border-radius:20px}
+.agentOps .resourceGrid {gap:12px;margin-top:14px}
+.agentOps .resourceMetric {padding:13px 17px;background:var(--well);border:1px solid var(--rule);border-radius:16px}
+.agentOps .resourceMetric h3 {margin:0 0 4px;font-weight:600;color:var(--ink-2)}
+.agentOps .resourceMetric strong {font-size:30px;letter-spacing:-.055em}
+.agentOps .meterTrack {height:7px;margin:9px 0 7px}
+.agentOps .meterTrack i {background:linear-gradient(90deg,#0fa958,#43c882);border-radius:inherit}
+.agentOps .resourceMetric[data-load=elevated] .meterTrack i {background:linear-gradient(90deg,#dd9926,#f2c04b)}
+.agentOps .resourceMetric[data-load=high] .meterTrack i {background:linear-gradient(90deg,#cf5142,#ef8767)}
+.agentOps .resources .disclosure {border:0;margin-top:4px}
+.agentOps .resources {padding-bottom:6px}
+.agentOps .board {margin:24px 0 0}
+.agentOps .lanes {display:grid;gap:12px}
+.agentOps .compactGrid {grid-template-columns:repeat(2,minmax(0,1fr))}
+.agentOps .lane {position:relative;isolation:isolate;padding:18px 21px;border-radius:20px;min-width:0;scroll-margin-block-start:88px}
+.agentOps .lane.status-attention::before,.agentOps .lane.status-stale::before,.agentOps .lane.status-down::before {
+  content:'';position:absolute;left:0;top:24px;width:3px;height:38px;border-radius:0 3px 3px 0;background:var(--f-warn)
+}
+.agentOps .lane.status-stale::before,.agentOps .lane.status-down::before {background:var(--f-down)}
+.agentOps .compactGrid .lane {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);grid-template-areas:'id cost' 'body body';align-content:start;gap:12px 8px}
+.agentOps .compactGrid .laneId {grid-area:id;display:block}
+.agentOps .compactGrid .laneBody {grid-area:body;min-width:0}
+.agentOps .compactGrid .laneCost {grid-area:cost;display:block;text-align:right;border:0;padding:0;max-width:18ch}
+.agentOps .compactGrid .laneCost strong {display:block;font-size:18px;line-height:1.25}
+.agentOps .compactGrid .laneCost small {display:block;font-size:11px}
+.agentOps .laneId h3 {line-height:1.4;font-size:19px}
+.agentOps .laneId .tag {font-size:12px;margin-top:1px}
+.agentOps .cardLink::after {content:'';position:absolute;inset:0;z-index:1;border-radius:20px}
+.agentOps .cardLink span {display:inline-block;transition:transform var(--fast) var(--out)}
+.agentOps .ribbonWrap {position:relative;z-index:2}
+.agentOps .ribbon {height:27px;border-radius:8px;padding:4px;background:var(--well)}
+.agentOps .ribbon i {border-radius:3px}
+.agentOps .ribbonScale {font-size:11px;margin-top:2px}
+.agentOps .lane .state {display:inline-flex;align-items:center;gap:6px;border-radius:30px;font-size:12px;padding:2px 9px;margin:6px 0 0;background:var(--well)}
+.agentOps .state i {height:6px;width:6px;border-radius:50%}
+.agentOps .state.s-healthy {background:color-mix(in srgb,var(--brand) 12%,transparent)}
+.agentOps .state.s-attention,.agentOps .state.s-limited {background:color-mix(in srgb,var(--f-wait) 23%,transparent)}
+.agentOps .state.s-down,.agentOps .state.s-stale {background:color-mix(in srgb,var(--f-down) 12%,transparent)}
+.agentOps .compactGrid .facts {grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px;gap:10px}
+.agentOps .compactGrid .wide {grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;padding-top:7px;border-top:1px solid var(--rule)}
+.agentOps .compactGrid .wide dd,.agentOps .compactGrid .wide small {display:inline;font-size:12px}
+.agentOps .compactGrid .wide small {margin-left:7px}
+.agentOps .laneAlert {margin-top:6px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+  .agentOps .compactGrid .lane {transition:translate var(--fast) var(--out)}
+  .agentOps .compactGrid .lane:hover {translate:0 -1px;background:var(--glass-strong)}
+  .agentOps .lane:hover .cardLink span {transform:translate(2px,-2px)}
+}
+.agentOps .agentTools {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:10px 14px;border:1px solid var(--rule);border-radius:16px;background:var(--glass)}
+.agentOps .filters,.agentOps .rangeBar {margin:0}
+.agentOps .rangeLabel {font-size:13px;color:var(--ink-2);font-weight:600}
+.agentOps .agentTools .rangeBar {margin-left:auto;justify-content:flex-end}
+.agentOps .agentTools .rangeStatus {font-size:12px}
+.agentOps .costHead {display:flex;justify-content:space-between;align-items:baseline;gap:12px 20px;flex-wrap:wrap;margin-bottom:14px}
+.agentOps .costHead .rangeBar {justify-content:flex-end}
+.agentOps .costHead .rangeStatus {order:-1}
+.agentOps .segmented {border-radius:20px;background:var(--well)}
+.agentOps .segmented::before {border-radius:18px;background:var(--active)}
+.agentOps .segmented button[aria-pressed=true] {color:var(--active-ink)}
+.agentOps .costTable tfoot :is(td,th) {background:var(--well);border-top:1px solid var(--rule)}
+.agentOps .costTable tbody tr:hover {background:color-mix(in srgb,var(--brand) 5%,transparent)}
+.agentOps .costTable th:first-child {padding-left:10px}
+.agentOps .usage {background:var(--well);border-radius:16px}
+.agentOps .access {margin-top:20px;border:0;gap:14px}
+.agentOps .access section {padding:21px 24px;border:1px solid var(--rule);background:var(--glass);border-radius:20px;box-shadow:var(--elevation)}
+.agentOps .login {max-width:400px;padding:32px;border-radius:26px}
+.agentOps .login h1 {margin-top:27px}
+.agentOps .login form {margin-top:16px}
+.agentOps .login input,.agentOps .passwordField {background:var(--well)}
+.agentOps .passwordField input {background:transparent}
+.agentOps .login input:focus-visible,.agentOps .passwordField:focus-within {outline:2px solid var(--accent);outline-offset:2px}
+.agentOps .passwordField input:focus-visible {outline:none}
+.agentOps .login button[type=submit] {background:linear-gradient(180deg,#087b45,#09683d);color:white;border-radius:12px;box-shadow:0 3px 9px #0fa95829}
+@media(max-width:900px){
+ .agentOps .topbar {padding-inline:18px}.agentOps .topbar nav a {padding-inline:10px}
+ .agentOps .monitorPage {padding-inline:18px}
+ .agentOps .compactGrid .lane {padding:16px}
+ .agentOps .compactGrid .laneCost strong {font-size:16px}
+ .agentOps .agentTools .rangeBar {margin-left:0;justify-content:flex-start}
+}
+@media(max-width:720px){
+ .agentOps .topbar {height:auto;grid-template-columns:1fr auto;gap:8px 6px;padding:8px 14px}
+ .agentOps .topbar nav {grid-column:1/-1;order:3;width:100%;height:42px;padding:3px}
+ .agentOps .who {margin:0;gap:3px}
+ .agentOps .monitorPage {padding:14px 12px 28px}
+ .agentOps .verdict,.agentOps .costs,.agentOps .access section {padding:16px}
+ .agentOps .verdictHead {align-items:flex-start;gap:6px}
+ .agentOps .verdictText {font-size:20px;line-height:1.65}
+ .agentOps .refresh {padding:5px 8px;min-width:0}
+ .agentOps .compactGrid {grid-template-columns:1fr}
+ .agentOps .resources {padding:15px 14px 3px}
+ .agentOps .resourceGrid {grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .agentOps .resourceMetric {padding:9px;border-radius:11px}
+ .agentOps .resourceMetric strong {font-size:23px}
+ .agentOps .resourceMetric p {font-size:11px;overflow-wrap:anywhere}
+ .agentOps .lane {scroll-margin-block-start:124px}
+ .agentOps .lane.full {display:block}.agentOps .lane.full .laneBody,.agentOps .lane.full .laneMore {margin-top:15px}
+ .agentOps .agentTools {display:block;padding:10px}
+ .agentOps .agentTools .filters {margin-bottom:7px}
+ .agentOps .rangeBar,.agentOps .costHead {width:100%;gap:4px}
+ .agentOps .costHead .rangeBar,.agentOps .agentTools .rangeBar {justify-content:flex-start}
+ .agentOps .costHead .rangeStatus {order:0}
+ .agentOps .costTable td,.agentOps .costTable th {min-width:0}
+ .agentOps .costTable tfoot tr {border:0;background:var(--well);border-radius:12px;padding:10px}
+ .agentOps .costTable tfoot :is(th,td) {background:transparent;border:0}
+ .agentOps .login {padding:27px 23px}
+}
+@media(prefers-reduced-transparency:reduce){
+ .agentOps :is(.topbar,.resources,.lane,.costs,.login) {backdrop-filter:none;background:var(--sheet)}
+ .agentOps .verdict {backdrop-filter:none}
+}
+.agentOps .verdictCount {white-space:nowrap}
+.agentOps .resourceMetric p span+span::before {content:' · '}
+.agentOps .lane:first-child {border-top:1px solid var(--rule)}
+@media(min-width:901px){.agentOps .compactGrid .lane {grid-template-rows:minmax(82px,auto) 1fr}}
+@media(max-width:720px){
+  .agentOps .resourceMetric p span {display:block}
+  .agentOps .resourceMetric p span+span::before {content:none}
+  .agentOps .verdict:has(.pulseLine) {display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px;align-items:center}
+  .agentOps .verdict:has(.pulseLine) .verdictHead {display:contents}
+  .agentOps .verdictHead>div,.agentOps .verdict>.fold,.agentOps .verdictHint {grid-column:1/-1}
+  .agentOps .verdict:has(.pulseLine) .refresh {grid-area:2 / 2;align-self:end}
+  .agentOps .pulseLine {grid-area:2 / 1}
+}
+
+.agentOps .state.s-healthy[data-previous=true] {color:var(--ink-3);background:var(--well)}
+.agentOps .state.s-healthy[data-previous=true] i {background:var(--ink-3)}
+@media(prefers-reduced-motion:no-preference){
+  .agentOps .state {animation:state-appear .18s ease-out}
+  @keyframes state-appear {from{opacity:.6}to{opacity:1}}
+}
+
+.agentOps .projectWarnings {margin-top:12px;border-inline-start:3px solid var(--f-warn);padding:4px 12px;color:var(--ink-2);font-size:14px;overflow-wrap:anywhere}
+.agentOps .projectWarnings strong {color:var(--warn)}
+.agentOps .projectWarnings ul {margin:5px 0;padding-inline-start:20px}
+.agentOps .projectWarnings p {margin:4px 0}
+.agentOps .projectWarnings div+div {margin-top:10px}
+.agentOps .projectWarnings small {color:var(--ink-3)}
+
+.agentOps .projectHistory {position:relative;z-index:2;margin-top:12px;color:var(--ink-2);font-size:14px;overflow-wrap:anywhere}
+.agentOps .projectHistory summary {cursor:pointer}
+.agentOps .projectHistory ul {padding-inline-start:20px}
+
+.agentOps .ribbonDetails {background:var(--well);color:var(--ink-2);border-inline-start:3px solid var(--f-warn);border-radius:8px;margin:6px 0 14px;padding:10px 14px;font-size:14px;overflow-wrap:anywhere;display:flow-root}
+.agentOps .ribbonDetails button {float:right;position:relative;margin:0 0 4px 10px;background:none;color:var(--brand);font:inherit;border:0;cursor:pointer;text-decoration:underline}
+.agentOps .ribbonIssue + .ribbonIssue {clear:both;margin-top:10px;padding-top:10px;border-top:1px solid var(--rule)}
+.agentOps .ribbonIssue strong {color:var(--ink)}
+.agentOps .ribbonIssue p {margin:4px 0}
