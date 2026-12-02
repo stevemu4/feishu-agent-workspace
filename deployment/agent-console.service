@@ -1,0 +1,29 @@
+[Unit]
+Description=Private Agent Console Gateway
+After=network.target
+[Service]
+Type=simple
+User=agent-console
+Group=agent-console
+WorkingDirectory=/opt/agent-console
+ExecStart=@NODE@ /opt/agent-console/server/gateway.mjs
+EnvironmentFile=/etc/agent-console/gateway.env
+Environment=CONSOLE_CONFIG=/etc/agent-console/registry.json
+StateDirectory=agent-console
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=3
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+# The root-owned journal helper and four exact restart commands use sudo.
+# NoNewPrivileges cannot be enabled for this unit while those helpers are used.
+ReadWritePaths=/var/lib/agent-console
+[Install]
+WantedBy=multi-user.target
