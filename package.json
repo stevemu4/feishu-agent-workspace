@@ -1,0 +1,33 @@
+{
+  "name": "feishu-consumer-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node --check src/index.js",
+    "test": "node --test test/*.test.js",
+    "bot:start": "node scripts/local-daemon.js start",
+    "bot:stop": "node scripts/local-daemon.js stop",
+    "bot:restart": "node scripts/local-daemon.js restart",
+    "bot:status": "node scripts/local-daemon.js status",
+    "bot:logs": "node scripts/local-daemon.js logs",
+    "bot:preview": "node src/index.js --preview-daily",
+    "bot:push": "node src/index.js --push-daily",
+    "bot:preview:self-media": "node src/index.js --preview-self-media",
+    "bot:capture:weibo": "node src/index.js --capture-weibo",
+    "bot:push:self-media": "node src/index.js --push-self-media",
+    "bot:preview:range": "node src/index.js --preview-range",
+    "bot:usage": "node src/index.js --usage"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.52.0",
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "pm2": "^7.0.1"
+  },
+  "overrides": {
+    "axios": "^1.16.0"
+  }
+}
