@@ -212,13 +212,6 @@ show
 
 群协作开启指令可直接发送 `/群协作 开启`，也可先 @ 机器人再发送同一指令；不需要先绑定项目。未知子命令会返回固定帮助。
 
-
-## 2026-11-17 Agent Console deployment
-
-Current maintenance source: /Users/fiora/Documents/Codex/2026-11-17/hey/work/agent-console. Deployed 55 source/test changes to the existing four server services; no .env, data, runtime, logs or node_modules replacement. Each service-account isolated regression suite and project/meeting TypeScript checks passed before installation. Production hashes match 55/55. All four services are active and connected; read APIs and redacted logs work; unauthenticated gateway returns 401; ports 8790-8794 bind loopback only. Dedicated nologin account has exact four-unit restart and bounded log-helper permissions. Rollback backup: /var/backups/agent-console/20261117-123424.
-
-Mac build and synthetic preview verified. Production SSH tunnel and actual business acceptance remain pending; no real test messages were sent. Gateway credential remains root-only on server, not yet imported into Mac Keychain. See workspace README.md and docs/ACCEPTANCE.md for limits and next steps.
-
 ## 私聊项目结项
 
 负责人或机器人管理员在飞书私聊发送 `/项目管理`，点「选择结项项目」，按项目和群名选中目标，再点「确认结项」。取消或等待卡片过期均保留原状态。结项成功后，本项目停止日报、节点催办和 @ 待回应提醒，原项目表和记录保留。监控站在项目管理卡的「已结项项目的历史告警」展示此前的日报异常。仅群协作继续使用原群的 `/群协作 关闭`。
