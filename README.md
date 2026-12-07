@@ -1,4 +1,6 @@
-# 飞书 Agent 工作区
+# 飞书 Agent 与操作台
+
+四个飞书 Agent 和操作台在下表。配套监控站在 `agent-monitor/`，历史链接整理员在 `link-organizer/`。 [历史改动说明](./CHANGELOG.md)
 
 本仓库统一维护操作台与四个飞书 Agent 的源码。进入对应目录可查看各项目的 README、运行脚本和测试。
 

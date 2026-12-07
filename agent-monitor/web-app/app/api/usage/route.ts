@@ -1,11 +1,11 @@
-import {authenticated} from '../../../lib/auth';
+import {monitorRole} from '../../../lib/auth';
 import {read,listKeys} from '../../../lib/store';
 import {AGENT_IDS,selectRange,summarizeArchive,type UsageMonth} from '../../../shared/usage-history';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function GET(request:Request){
  const reply=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
  try{
-  if(!await authenticated())return reply({error:'login_required'},401);
+  if(!await monitorRole())return reply({error:'login_required'},401);
   let range;try{range=selectRange(new URL(request.url).searchParams)}catch{return reply({error:'invalid_date_range'},400)}
   const keys=(await listKeys('usage/v1/')).filter(k=>/^usage\/v1\/(consumer|project|contract|meeting)\/20\d{2}-\d{2}\.json$/.test(k));
   const rows:UsageMonth[]=[];

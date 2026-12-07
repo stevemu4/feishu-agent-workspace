@@ -17,6 +17,7 @@ export default function AccessPanel({label,tone,syncedAt,pageStale,receivedAt,ag
    <h2 id="ac-who">谁能看</h2>
    <dl className="rules">
     <div><dt>管理员</dt><dd>登录后查看运行状态、费用和历史记录。没有公开注册，也没有访客入口。</dd></div>
+    <div><dt>只读账号</dt><dd>使用独立邮箱和密码查看运行总览、Agent 告警和费用。</dd></div>
     <div><dt>服务器采集器</dt><dd>只能提交签过名的状态数据，不能登录看板，也读不到管理员账户。</dd></div>
     <div><dt>未登录的人</dt><dd>读不到任何监控数据，打开页面会被带到登录页。</dd></div>
    </dl>

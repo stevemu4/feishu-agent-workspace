@@ -1,4 +1,4 @@
-import {admin,createSession} from '../../../lib/auth';
+import {admin,viewer,createSession} from '../../../lib/auth';
 import {normalizeEmail,passwordsMatch,validOrigin,hash} from '../../../lib/auth-core';
 import {read,write} from '../../../lib/store';
 export const runtime='nodejs';export const dynamic='force-dynamic';
@@ -13,13 +13,17 @@ export async function POST(request:Request){
  const form=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));const email=normalizeEmail(form.get('email')??'');const password=form.get('password')??'';
  if(email.length>254||password.length>128)return go('/login?error=invalid');
  try{
-  const a=await admin();if(!a)return go('/login?error=unavailable');
-  // A persistent global budget also limits distributed guessing of the one private account.
-  const key='auth/attempts/'+hash(a.email)+'.json';const now=Date.now();const previous=await read<{count:number;since:number}>(key);const attempt=previous&&now-previous.since<900000?previous:{count:0,since:now};
+  const owner = await admin();
+  if (!owner) return go('/login?error=unavailable');
+  const role = email === owner.email ? 'admin' : 'viewer';
+  const account = role === 'admin' ? owner : await viewer(email);
+  // Keep the existing administrator budget and bound storage for unknown addresses.
+  const key='auth/attempts/'+hash(account?.email ?? 'unknown addresses')+'.json';const now=Date.now();const previous=await read<{count:number;since:number}>(key);const attempt=previous&&now-previous.since<900000?previous:{count:0,since:now};
   if(attempt.count>=10)return go('/login?error=locked');
   await write(key,{...attempt,count:attempt.count+1});
-  const match=await passwordsMatch(password,a.passwordSalt,a.passwordHash);
-  if(email!==a.email||!match)return go('/login?error=invalid');
-  await createSession(a);await write(key,{count:0,since:now});return go('/');
+  const credentials = account ?? owner;
+  const match = await passwordsMatch(password, credentials.passwordSalt, credentials.passwordHash);
+  if(!account||email!==account.email||!match)return go('/login?error=invalid');
+  await createSession(account,role);await write(key,{count:0,since:now});return go('/');
  }catch{return go('/login?error=unavailable')}
 }
