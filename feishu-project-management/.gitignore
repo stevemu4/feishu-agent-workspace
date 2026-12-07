@@ -1,0 +1,17 @@
+data/*.json
+
+# Credentials, runtime state and generated files must not enter source history.
+.env
+.env.*
+!.env.example
+node_modules/
+data/
+logs/
+*.log
+*.pem
+*.key
+.cache/
+.npm-cache/
+coverage/
+*.tsbuildinfo
+.DS_Store

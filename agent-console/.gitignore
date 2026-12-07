@@ -1,0 +1,10 @@
+node_modules/
+.build/
+.runtime/
+*.env
+*.log
+*.pem
+*.key
+agents/*/data/
+agents/*/runtime/
+macos/.swiftpm/

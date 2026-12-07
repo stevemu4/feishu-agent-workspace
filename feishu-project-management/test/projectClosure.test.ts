@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {setImmediate as tick} from "node:timers/promises";
+import {FileTableStore} from "../src/adapters/fileTableStore.ts";
+import {ProjectClosure,snapshotRetryAlerts} from "../src/feishu/projectClosure.ts";
+import {isGroupMonitoringEnabled} from "../src/core/groupCollaboration.ts";
+import {withProjectMutation} from "../src/core/projectMutationQueue.ts";
+
+import {DailySummaryRunner} from "../src/feishu/dailySummaryRunner.ts";
+import {ReminderScanner,DEFAULT_REMINDER_POLICY} from "../src/core/reminderScanner.ts";
+import {scanMentionResponses} from "../src/core/mentionResponseScanner.ts";
+
+test("only a fresh private confirmation for the same actor, card, project and binding closes it",async t=>{
+ const root=mkdtempSync(join(tmpdir(),"close-agent-"));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const store=new FileTableStore(join(root,"store.json")), owner="owner", chat="private-1";
+ const p={id:"p1",chatId:"g",name:"演示项目",ownerId:owner,createdAt:new Date().toISOString(),active:true,milestones:[]};
+ const other={...p,id:"p2",chatId:"another",ownerId:"other"};
+ await store.updateProject(p);await store.updateProject(other);
+ const cards:any[]=[];const retry=join(root,"retries.json");
+ writeFileSync(retry,JSON.stringify({version:1,entries:[["p1:2026-11-24",{count:3,reason:"bot_outside_chat"}],["p2:2026-11-24",{count:3}]]}));
+ const c=new ProjectClosure(store,new Set(),async(_,card)=>{cards.push(card);return String(cards.length);},(id,now)=>snapshotRetryAlerts(retry,id,now));
+ const click=(message:number,index:number,overrides:any={})=>c.handle({operator:{open_id:owner},context:{open_chat_id:chat,open_message_id:String(message)},action:{value:cards[message-1].elements.flatMap((e:any)=>e.actions??[])[index].value},...overrides});
+ const wait=async(n:number)=>{for(let i=0;cards.length<n && i<2000;i++) await tick();assert.equal(cards.length,n);};
+ await c.console(chat,owner,"菜单",true);await click(1,0);await wait(2);
+ assert.equal(cards[1].elements.flatMap((e:any)=>e.actions??[]).length,1);
+ await click(2,0);await wait(3);assert.ok((await store.getProject("p1"))?.active);
+ assert.equal((await click(3,0,{operator:{open_id:"other"}})).toast.type,"error");
+ assert.equal((await click(3,0,{context:{open_chat_id:"group",open_message_id:"3"}})).toast.type,"error");
+ await click(3,1);assert.equal((await click(3,0)).toast.type,"error");assert.ok((await store.getProject("p1"))?.active);
+ await click(2,0);await wait(4);await store.updateProject({...p,ownerId:"changed"});await click(4,0);await wait(5);assert.ok((await store.getProject("p1"))?.active);
+ await store.updateProject(p);await click(2,0);await wait(6);
+ let release!:()=>void;const busy=withProjectMutation(p.id,()=>new Promise<void>(r=>release=r));await tick();
+ await click(6,0);assert.ok((await store.getProject(p.id))?.active);release();await busy;await wait(7);
+ assert.equal((await click(6,0)).toast.type,"error");
+ const fresh=new FileTableStore(join(root,"store.json"));const closed=await fresh.getProject(p.id);
+ assert.equal(isGroupMonitoringEnabled(closed),false);assert.ok(await fresh.hasClosedProject(p.chatId));
+ assert.deepEqual(closed?.closure?.alerts,[{date:"2026-11-24",reason:"bot_outside_chat"}]);
+ assert.equal(await fresh.getProjectByChatId(p.chatId),undefined);
+ assert.deepEqual((await fresh.listActiveProjects()).map(x=>x.id),["p2"]);
+ await assert.rejects(fresh.updateProject(p),/已结项/);
+ const notifier={sendGroupMessage:async()=>assert.fail("unexpected delivery")};
+ const scanner=new ReminderScanner(fresh,notifier,DEFAULT_REMINDER_POLICY);
+ assert.deepEqual(await scanner.scan({chatId:p.chatId}),[]);
+ const waits={listDue:async()=>[{id:"w",chatId:p.chatId,mentionedAt:p.createdAt}],getDue:async()=>true};
+ assert.deepEqual(await scanMentionResponses({waits:waits as any,projects:fresh,notifier,timeoutHours:4}),{reminders:0,failures:0});
+ const runner=new DailySummaryRunner({timeZone:"Asia/Shanghai",targetMinutes:0,retentionDays:30},
+   {store:fresh,notifier,archive:{getDailySummaryRun:async()=>({}),pruneMessagesBefore:async()=>{}}} as any);
+ const ran=await runner.runDue();
+ assert.ok(!ran.some(row=>row.projectId===p.id));assert.ok(ran.some(row=>row.projectId===other.id));
+});

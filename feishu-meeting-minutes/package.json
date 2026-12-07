@@ -1,0 +1,29 @@
+{
+  "name": "meeting-minutes-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "doctor": "node src/cli.ts doctor",
+    "members": "node src/cli.ts members",
+    "demo": "node src/cli.ts demo",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "launchd:install": "node scripts/launchd.ts install",
+    "launchd:remove": "node scripts/launchd.ts remove",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
+    "eval": "node scripts/eval.ts"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.72.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "prettier": "^3.3.3",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "feishu-contract-review-bot",
+  "version": "1.0.0",
+  "description": "Long-running Feishu contract review bot powered by DeepSeek.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "lint": "eslint .",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.67.0",
+    "dotenv": "^16.4.7",
+    "mammoth": "^1.8.0",
+    "pdf-parse": "^1.1.1",
+    "pino": "^9.6.0",
+    "pino-pretty": "^13.0.0"
+  },
+  "devDependencies": {
+    "eslint": "^9.17.0"
+  },
+  "overrides": {
+    "axios": "^1.16.0"
+  }
+}
