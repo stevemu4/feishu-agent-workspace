@@ -1,0 +1,34 @@
+{
+  "name": "agent-monitor",
+  "buildCommand": "npm run build",
+  "installCommand": "npm install --no-audit --no-fund",
+  "outputDirectory": ".next",
+  "nodeVersion": "20.18.0",
+  "cloudFunctions": {
+    "overseasRegions": [
+      "ap-hongkong"
+    ],
+    "nodejs": {
+      "maxDuration": 120
+    }
+  },
+  "headers": [
+    {
+      "source": "/*",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "same-origin"
+        }
+      ]
+    }
+  ]
+}

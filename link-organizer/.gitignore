@@ -1,0 +1,11 @@
+.env
+.DS_Store
+.venv*/
+__pycache__/
+.pycache/
+*.pyc
+.pytest_cache/
+data/*.db
+data/*.db-*
+logs/*.log
+tmp*cacert.pem
