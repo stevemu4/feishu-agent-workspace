@@ -1,0 +1,10 @@
+{
+  "meeting": {"ref":{"kind":"docx","token":"demo","url":"https://example.feishu.cn/docx/demo"},"title":"示例周会 2026-11-05","segments":[{"id":"m1","text":"2026年11月5日会议：春季新品由李明负责，明天提交首版海报。","heading":[],"mentions":[]}]},
+  "weekly": {"ref":{"kind":"sheets","token":"weekly","sheetId":"tab","url":"https://example.feishu.cn/sheets/weekly?sheet=tab"},"title":"项目负责人清单","segments":[{"id":"w1","text":"春季新品 | 项目负责人：王芳","heading":[],"mentions":[]}]},
+  "members":[{"id":"ou_demo1","name":"李明"},{"id":"ou_demo2","name":"王芳"}],
+  "extraction": {
+    "meetingDate":{"value":"2026-11-05","evidence":{"segmentId":"m1","quote":"2026年11月5日"}},
+    "conclusions":[],
+    "actions":[{"project":"春季新品","task":"提交首版海报","evidence":{"segmentId":"m1","quote":"春季新品由李明负责，明天提交首版海报。"},"assignment":"explicit","owners":[{"name":"李明","evidence":{"segmentId":"m1","quote":"春季新品由李明负责"}}],"deadline":{"text":"明天","evidence":{"segmentId":"m1","quote":"明天提交首版海报"}},"uncertainty":[]}]
+  }
+}

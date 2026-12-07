@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {UsageMeter,createMeteredFetch,runtimeSnapshot,startRuntimeMonitor} from '../src/monitor/telemetry.mjs';
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'agent-meter-test-'));
-test('meter saves only allowlisted usage, preserves original response and counts each retry',async()=>{
+test('meter saves only allowlisted usage, preserves original response and counts each retry',async t=>{
+ t.mock.method(Date, 'now', () => Date.parse('2026-10-20T12:00:00Z'));
  const dir=temp();try{
   const meter=new UsageMeter(dir),call=createMeteredFetch(meter);
   const options={body:JSON.stringify({model:'deepseek-flash',messages:[{content:'PRIVATE PROMPT'}]}),headers:{Authorization:'SECRET'}};

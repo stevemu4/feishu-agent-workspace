@@ -59,7 +59,7 @@ test('cross-day history only uses confirmed sends before requested day and prese
 test('pricing records actual local tokens, unknown usage unpriced, failures and expired prices not zeroed',temporary(dir=>{
  assert.equal(estimateUsage({kind:'chat',model:'deepseek-flash',ok:true}).lower,null);
  assert.equal(estimateUsage({kind:'chat',model:'deepseek-flash',ok:true,at:Date.parse('2026-12-01'),usage:{prompt_tokens:100,completion_tokens:20}}).lower,null);
- assert.equal(estimateUsage({kind:'search',ok:true}).lower,.005);
+ assert.equal(estimateUsage({kind:'search',ok:true,at:Date.parse('2026-10-20T12:00:00Z')}).lower,.005);
  const meter=new UsageMeter(dir);meter.record({kind:'chat',model:'deepseek-flash',ok:true,at:Date.parse('2026-10-20'),usage:{prompt_tokens:1000,prompt_cache_hit_tokens:200,completion_tokens:100}});meter.record({kind:'search',ok:false,at:Date.parse('2026-10-20')});
  const result=meter.summary('2026-10-20','2026-10-20');assert.equal(result.calls,2);assert.equal(result.unpriced,1);assert.equal(result.inputTokens,1000);assert.ok(result.upperCny>result.lowerCny);assert.ok(result.lowerCny>0);
  assert.doesNotMatch(fs.readFileSync(path.join(dir,'2026-10-20.jsonl'),'utf8'),/api_key|Bearer/);

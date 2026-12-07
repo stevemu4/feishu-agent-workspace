@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { UsageMeter, createMeteredFetch, startRuntimeMonitor } from '../src/monitor/telemetry.mjs';
 
 test('meeting usage records counts without meeting text or credentials; failed calls remain unpriced', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-10-20T12:00:00Z'));
   const dir = mkdtempSync(join(tmpdir(), 'meeting-meter-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const meter = new UsageMeter(join(dir, 'api-usage'));
