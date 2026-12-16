@@ -9,8 +9,9 @@ export function isGroupMonitoringEnabled(project: ProjectRecord | undefined): pr
 }
 
 export function acceptsGroupMessage(project: ProjectRecord | undefined, sentAt: string): boolean {
-  return isGroupMonitoringEnabled(project) && (!project.collaboration ||
-    Date.parse(sentAt) >= Date.parse(project.collaboration.enabledAt));
+  if (!isGroupMonitoringEnabled(project)) return false;
+  const since = project.collaboration?.enabledAt || project.boundAt;
+  return !since || Date.parse(sentAt) >= Date.parse(since);
 }
 
 export function assertTableProject(project: ProjectRecord): void {

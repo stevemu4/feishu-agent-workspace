@@ -1,6 +1,6 @@
 import {parsePacket,validSignature,updateState,type MonitorState} from '../../../shared/agent-monitor';
 import {MONITOR_PUBLIC_KEY} from '../../../shared/agent-monitor-public-key';
-import {read,write} from '../../../lib/store';
+import {update} from '../../../lib/store';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(request:Request){
  const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -12,6 +12,6 @@ export async function POST(request:Request){
  const body=Buffer.concat(chunks).toString('utf8');
  if(!validSignature(body,request.headers.get('x-agent-signature'),MONITOR_PUBLIC_KEY))return reply({error:'invalid_signature'},401);
  let packet;try{packet=parsePacket(JSON.parse(body))}catch{return reply({error:'invalid_packet'},400)}
- try{const previous=await read<MonitorState>('monitor/v1/state.json');const state=updateState(previous,packet);if(state!==previous)await write('monitor/v1/state.json',state);return reply({ok:true,receivedAt:state.receivedAt,observedAt:state.packet.observedAt});}
+ try{const state=await update<MonitorState>('monitor/v1/state.json',previous=>updateState(previous,packet));return reply({ok:true,receivedAt:state.receivedAt,observedAt:state.packet.observedAt});}
  catch(e){if((e as Error).message==='clock_out_of_range')return reply({error:'clock_out_of_range'},422);return reply({error:'storage_unavailable'},503)}
 }

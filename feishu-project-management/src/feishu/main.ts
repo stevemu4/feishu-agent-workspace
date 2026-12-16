@@ -1,4 +1,3 @@
-import { startProjectConsole } from '../console/adapter.mjs';
 import { startRuntimeMonitor } from "../monitor/telemetry.mjs";
 import { dirname, resolve } from "node:path";
 import { FileTableStore } from "../adapters/fileTableStore.ts";
@@ -11,8 +10,7 @@ import { ConfirmationController } from "./confirmationController.ts";
 import { localDateKey, parseDailySummaryTime } from "../core/dailySummary.ts";
 import { normalizeMentionTargets } from "../core/mentionResponseTracker.ts";
 import { scanMentionResponses } from "../core/mentionResponseScanner.ts";
-import { MessageProcessor } from "../core/messageProcessor.ts";
-import { DEFAULT_REMINDER_POLICY, ReminderScanner } from "../core/reminderScanner.ts";
+import { DEFAULT_REMINDER_POLICY, ReminderScanner, formatManualReminderResult } from "../core/reminderScanner.ts";
 import type { ChatMessage, ProjectRecord } from "../core/types.ts";
 import { DEFAULT_TEMPLATE, DEFAULT_TEMPLATE_ID } from "../cli/seed.ts";
 import { DeepSeekChat } from "../llm/deepseekChat.ts";
@@ -20,8 +18,9 @@ import { DeepSeekDailySummarizer } from "../llm/deepseekDailySummarizer.ts";
 import { DeepSeekPlanExtractor, type PlanSchedule } from "../llm/deepseekPlanExtractor.ts";
 import { createDeepSeekProgressExtractor } from "../llm/deepseekProgressExtractor.ts";
 import { QwenVision } from "../llm/qwenVision.ts";
-import { copyBitableTemplate, readMilestonesFromBitableTemplate, resolveBitableTemplate } from "./bitableTemplate.ts";
+import { copyBitableTemplate, readMilestonesFromBitableTemplate } from "./bitableTemplate.ts";
 import { hydrateProjectGroupNames, listJoinedGroupChats, loadChatDirectoryEntry, loadChatName } from "./chatDirectory.ts";
+import { bindingKey } from "../core/confirmation.ts";
 import { withProjectMutation } from "../core/projectMutationQueue.ts";
 import { listChatMembers, loadReplyContext, selectChatMembersByName } from "./chatContext.ts";
 import { createFeishuEventDispatcher, createFeishuWsClient } from "./client.ts";
@@ -50,7 +49,7 @@ import {
   resolveTargetGroup,
   resolveTargetProject
 } from "./privateReminder.ts";
-import { assertDeadlineRefreshSucceeded, refreshProjectDeadlinesFromBitable, syncProjectToBitable } from "./progressTableSync.ts";
+import { assertDeadlineRefreshSucceeded, refreshProjectDeadlinesFromBitable } from "./progressTableSync.ts";
 import { toHumanMessageReaction } from "./reactionAdapter.ts";
 import {
   extractDocumentReferences,
@@ -115,7 +114,7 @@ const progressExtractor = feishuConfig.deepseekApiKey && feishuConfig.progressEx
     mode: feishuConfig.progressExtractionMode === "llm" ? "llm" : "hybrid"
   })
   : undefined;
-const processor = new MessageProcessor(store, notifier, progressExtractor);
+
 const scanner = new ReminderScanner(store, notifier);
 const generalChat = feishuConfig.deepseekApiKey && feishuConfig.generalChatEnabled
   ? new DeepSeekChat({
@@ -156,6 +155,7 @@ const dailySummaryRunner = dailySummarizer
     {
       timeZone: feishuConfig.dailySummaryTimeZone,
       targetMinutes: parseDailySummaryTime(feishuConfig.dailySummaryTime),
+      maxConcurrent: Number(process.env.DAILY_SUMMARY_MAX_CONCURRENT || 4),
       retentionDays: feishuConfig.dailySummaryRetentionDays,
       stateFile: resolve(process.cwd(), "data/daily-summary-retries.json")
     },
@@ -164,10 +164,8 @@ const dailySummaryRunner = dailySummarizer
       archive: messageArchive,
       summarizer: dailySummarizer,
       notifier,
-      processor,
       refreshMessages: backfillProjectMessagesForSummary,
       listMembers: listChatMembers,
-      syncProject: syncProjectToBitable,
       collectConfirmations: (project, candidates, messages, members) => confirmationCenter.collect(project, candidates, messages, members)
     }
   )
@@ -196,7 +194,6 @@ const eventDispatcher = createFeishuEventDispatcher({
 
 const wsClient = createFeishuWsClient();
 startRuntimeMonitor(wsClient);
-startProjectConsole({config:feishuConfig,store,archive:messageArchive,runner:dailySummaryRunner});
 await wsClient.start({ eventDispatcher });
 void confirmationController.drain().catch(() => console.error("confirmation queue recovery failed"));
 
@@ -389,7 +386,7 @@ async function handleReceiveMessage(event: any): Promise<void> {
     }
 
     if (!isDirectChat(event) && feishuConfig.projectAutoCreate) {
-      await ensureProjectForMessage(message);
+      await withProjectMutation(`group:${message.chatId}`, () => ensureProjectForMessage(message));
     }
 
     if (planRequested) {
@@ -450,7 +447,7 @@ async function handleReceiveMessage(event: any): Promise<void> {
       await bindProjectTable(project, command.source);
       await notifier.sendGroupMessage(
         message.chatId,
-        `已重新绑定当前项目表。群消息将在晚间日报统一判断，表格只更新执行负责人、开始日期和理论日期。\n${project.external?.bitableUrl || ""}`,
+        `已重新绑定当前项目表。群消息将在晚间日报统一判断，表格经人工确认后只更新执行负责人、开始日期和理论日期。\n${project.external?.bitableUrl || ""}`,
         [message.senderId]
       );
       return;
@@ -463,8 +460,12 @@ async function handleReceiveMessage(event: any): Promise<void> {
         return;
       }
       if (await denyUnlessGroupManager(message, project, "设置项目负责人")) return;
-      project.ownerId = message.senderId;
-      await store.updateProject(project);
+      await withProjectMutation(`group:${project.chatId}`, () => withProjectMutation(project.id, async () => {
+        const current = await store.getProjectByChatId(project.chatId);
+        if (!current?.active || bindingKey(current) !== bindingKey(project)) throw new Error("项目绑定已变化");
+        current.ownerId = message.senderId;
+        await store.updateProject(current);
+      }));
       await notifier.sendGroupMessage(message.chatId, "已将你记录为当前项目负责人。", [message.senderId]);
       return;
     }
@@ -497,7 +498,7 @@ async function handleReceiveMessage(event: any): Promise<void> {
     }
 
     if (addressed && isManualScanCommand(message.text)) {
-      await ensureProjectForMessage(message);
+      await withProjectMutation(`group:${message.chatId}`, () => ensureProjectForMessage(message));
       const project = await store.getProjectByChatId(message.chatId);
       if (isCollaborationGroup(project)) {
         const count = isGroupMonitoringEnabled(project) ? await runMentionResponseScan(message.chatId) : 0;
@@ -505,12 +506,13 @@ async function handleReceiveMessage(event: any): Promise<void> {
         return;
       }
       const events = project ? await scanProjectReminders(project) : [];
-      await notifier.sendGroupMessage(message.chatId, formatManualReminderResult(project, events.length), [message.senderId]);
+      const latest = project && await store.getProject(project.id);
+      await notifier.sendGroupMessage(message.chatId, formatManualReminderResult(latest, events.length), [message.senderId]);
       return;
     }
 
     if (addressed && isShowTableCommand(message.text)) {
-      await ensureProjectForMessage(message);
+      await withProjectMutation(`group:${message.chatId}`, () => ensureProjectForMessage(message));
       const project = await store.getProjectByChatId(message.chatId);
       await notifier.sendGroupMessage(message.chatId, formatProjectTable(project), [message.senderId]);
       return;
@@ -529,7 +531,7 @@ async function handleReceiveMessage(event: any): Promise<void> {
             ? isGroupMonitoringEnabled(groupProject)
               ? "已收录本群消息，今晚日报会整理讨论、决定、待办和风险。仅群协作不会修改项目表。"
               : "本群协作已关闭，不归档或催办；管理员可发送 /群协作 开启。"
-            : "已收录这条项目消息。今晚日报会结合当天上下文统一判断，项目表只更新执行负责人、开始日期和理论日期。",
+            : "已收录这条项目消息。今晚日报会结合当天上下文统一判断，项目表经人工确认后只更新执行负责人、开始日期和理论日期。",
           [message.senderId]
         );
       }
@@ -597,6 +599,7 @@ async function ensureProjectForMessage(message: ChatMessage): Promise<void> {
   await store.createProjectFromTemplate({
     templateId: feishuConfig.projectTemplateId || DEFAULT_TEMPLATE_ID,
     projectName: feishuConfig.projectDefaultName,
+    boundAt: message.sentAt,
     chatId: message.chatId,
     groupName: await safeLoadChatName(message.chatId),
     ownerId: feishuConfig.projectDefaultOwnerId || message.senderId
@@ -642,42 +645,22 @@ async function createProjectForChatUnlocked(
   projectName: string,
   _schedule?: PlanSchedule
 ): Promise<ProjectRecord & { externalUrl?: string; permissionOpened?: boolean; permissionWarning?: string }> {
-  if (activeTemplateSource) {
-    const loaded = await loadTemplateFromSource(activeTemplateSource, feishuConfig.projectDefaultOwnerId || message.senderId);
-    activeTemplateContext = { ...loaded, source: activeTemplateSource };
+  const source = activeTemplateSource;
+  const ownerId = feishuConfig.projectDefaultOwnerId || message.senderId;
+  const copied = source ? await copyBitableTemplate(source, projectName, message.chatId) : undefined;
+  if (copied && !copied.permissionOpened) {
+    throw new Error(`进度表副本已创建，未切换绑定或发布链接。${copied.permissionWarning}`);
   }
-
-  const copied = activeTemplateSource ? await copyBitableTemplate(activeTemplateSource, projectName, message.chatId) : undefined;
-  const existing = await store.getProjectByChatId(message.chatId);
-  if (existing) {
-    existing.active = false;
-    await store.updateProject(existing);
-  }
-
-  let project: ProjectRecord;
-  try {
-    const groupName = await safeLoadChatName(message.chatId);
-    project = await store.createProjectFromTemplate({
-      templateId: feishuConfig.projectTemplateId || DEFAULT_TEMPLATE_ID,
-      projectName,
-      chatId: message.chatId,
-      groupName,
-      ownerId: feishuConfig.projectDefaultOwnerId || message.senderId
-    });
-  } catch (error) {
-    if (existing) {
-      existing.active = true;
-      await store.updateProject(existing);
-    }
-    throw error;
-  }
-  if (copied?.appToken || copied?.url) {
-    project.external = {
-      bitableAppToken: copied?.appToken,
-      bitableUrl: copied?.url
-    };
-    await store.updateProject(project);
-  }
+  // Copies can receive new record IDs. Materialize the destination, never the source.
+  const table = copied ? await readMilestonesFromBitableTemplate(`/base/${copied.appToken}`, ownerId) : undefined;
+  const templateId = table ? `bound_${table.template.appToken}` : feishuConfig.projectTemplateId || DEFAULT_TEMPLATE_ID;
+  if (table) await store.saveTemplate(templateId, table.milestones);
+  // FileTableStore retires the previous binding and publishes the new one in one rename.
+  const project = await store.createProjectFromTemplate({
+    templateId, projectName, chatId: message.chatId, groupName: await safeLoadChatName(message.chatId),
+    ownerId, boundAt: new Date().toISOString(),
+    external: table ? externalBinding(table, copied?.url) : undefined
+  });
 
   return {
     ...project,
@@ -784,12 +767,18 @@ async function runMentionResponseScan(chatId?: string): Promise<number> {
 }
 
 async function scanProjectReminders(project: ProjectRecord) {
-  return withProjectMutation(project.id, async () => {
+  return withProjectMutation(`group:${project.chatId}`, () => withProjectMutation(project.id, async () => {
   const current = await store.getProject(project.id);
-  if (!current?.active || current.chatId !== project.chatId || isCollaborationGroup(current)) return [];
+  if (!current?.active || bindingKey(current)!==bindingKey(project) || isCollaborationGroup(current)) {
+    throw new Error("项目绑定已变化，本次跳过催办。");
+  }
   project = current;
   const refreshed = await refreshProjectDeadlinesFromBitable(project);
   assertDeadlineRefreshSucceeded(refreshed);
+  if (refreshed.skipped) console.warn(JSON.stringify({
+    status:"milestone_reminder_skipped", projectId:project.id, skipped:refreshed.skipped,
+    reasons:[...new Set(project.milestones.map(m=>m.reminderSkipReason).filter(Boolean))]
+  }));
   if (refreshed.updated) {
     await store.updateProject(project);
     console.log(JSON.stringify({
@@ -800,7 +789,7 @@ async function scanProjectReminders(project: ProjectRecord) {
     }));
   }
   return scanner.scan({ chatId: project.chatId });
-  });
+  }));
 }
 
 async function runDailySummaryTick(): Promise<void> {
@@ -857,8 +846,9 @@ async function backfillProjectMessagesForSummary(
   let since = latestRun
     ? new Date(latestRun.coveredThrough ?? latestRun.completedAt)
     : new Date(now.getTime() - 36 * 60 * 60_000);
-  if (project.collaboration && since.getTime() < Date.parse(project.collaboration.enabledAt)) {
-    since = new Date(project.collaboration.enabledAt);
+  const boundAt = project.collaboration?.enabledAt || project.boundAt;
+  if (boundAt && since.getTime() < Date.parse(boundAt)) {
+    since = new Date(boundAt);
   }
   const history = await listChatMessagesSince(project.chatId, since, now);
   for (const message of filterCollaborationMessages(project, history)) await messageArchive.append(message);
@@ -900,7 +890,6 @@ async function handlePrivateReminderControl(message: ChatMessage, referencedSour
         if (chat.mode !== "group") throw new Error("目标不是群聊");
         if (chat.name && chat.name !== project.groupName) {
           project.groupName = chat.name;
-          await store.updateProject(project);
         }
       } catch (error) {
         await notifier.sendGroupMessage(
@@ -914,7 +903,7 @@ async function handlePrivateReminderControl(message: ChatMessage, referencedSour
       await bindProjectTable(project, bindCommand.source);
       await notifier.sendGroupMessage(
         message.chatId,
-        `已将“${project.groupName || project.name}”绑定到新的项目表。群消息将在晚间日报统一判断，表格只更新执行负责人、开始日期和理论日期。\n${project.external?.bitableUrl || ""}`,
+        `已将“${project.groupName || project.name}”绑定到新的项目表。群消息将在晚间日报统一判断，表格经人工确认后只更新执行负责人、开始日期和理论日期。\n${project.external?.bitableUrl || ""}`,
         [message.senderId]
       );
       return true;
@@ -1068,14 +1057,27 @@ async function handlePrivateReminderControl(message: ChatMessage, referencedSour
   return false;
 }
 
+function externalBinding(loaded: Awaited<ReturnType<typeof readMilestonesFromBitableTemplate>>, url?: string) {
+  return {
+    bitableAppToken: loaded.template.appToken,
+    bitableUrl: loaded.template.url || url,
+    tableId: loaded.tableId,
+    rows: loaded.milestones.map(node => ({ name: node.name.trim(), recordId: node.id }))
+  };
+}
+
 async function bindProjectTable(project: ProjectRecord, source: string) {
   assertTableProject(project);
-  const table = await resolveBitableTemplate(source);
-  project.external = {
-    bitableAppToken: table.appToken,
-    bitableUrl: table.url || source
-  };
-  await store.updateProject(project);
+  const loaded = await readMilestonesFromBitableTemplate(source, project.ownerId);
+  await withProjectMutation(`group:${project.chatId}`, () => withProjectMutation(project.id, async () => {
+    const current = await store.getProjectByChatId(project.chatId);
+    if (!current?.active || bindingKey(current) !== bindingKey(project)) throw new Error("项目绑定已变化，请重新操作。");
+    current.external = externalBinding(loaded, source);
+    current.boundAt = new Date().toISOString();
+    current.groupName = project.groupName;
+    await store.updateProject(current);
+    project.external = current.external;
+  }));
 }
 
 async function createProjectFromExistingTable(input: {
@@ -1102,13 +1104,10 @@ async function createProjectFromExistingTableUnlocked(input: {
     projectName: inferProjectNameFromTable(loaded.template.title, input.groupName),
     chatId: input.chatId,
     groupName: input.groupName,
-    ownerId: input.ownerId
+    ownerId: input.ownerId,
+    boundAt: new Date().toISOString(),
+    external: externalBinding(loaded, input.source)
   });
-  project.external = {
-    bitableAppToken: loaded.template.appToken,
-    bitableUrl: loaded.template.url || input.source
-  };
-  await store.updateProject(project);
   return project;
 }
 
@@ -1205,26 +1204,6 @@ function formatCollaborationScanResult(project: ProjectRecord, count: number): s
   return `已检查「${project.groupName || project.name}」的 @ 待回应队列，本次发送 ${count} 条提醒。只提醒已超过 ${feishuConfig.mentionResponseTimeoutHours} 小时且尚未提醒的消息；扫描正在运行时不重复执行。仅群协作不按项目表日期催办。需要立即催指定成员，可私聊发送“去 ${project.groupName || project.name} 催张三，让他跟进设计稿”。`;
 }
 
-function formatManualReminderResult(project: ProjectRecord | undefined, reminderCount: number, targetName?: string): string {
-  const target = targetName ? `「${targetName}」` : "当前项目";
-  if (reminderCount > 0) {
-    return `已扫描${target}，并在对应项目群 @ 负责人发送 ${reminderCount} 条催办。`;
-  }
-  if (!project) return `${target}没有绑定项目，暂时没有可催办节点。`;
-
-  const unfinished = project.milestones.filter((item) => item.status !== "已完成" && !item.actualFinishAt);
-  const withoutOwner = unfinished.filter((item) => !item.ownerId || item.ownerId === "unknown_owner").length;
-  const withoutDeadline = unfinished.filter((item) => !item.plannedFinishAt || item.plannedFinishAt.startsWith("2099")).length;
-  if (withoutOwner || withoutDeadline) {
-    const reasons = [
-      withoutOwner ? `${withoutOwner} 个节点没有执行负责人` : "",
-      withoutDeadline ? `${withoutDeadline} 个节点没有理论日期` : ""
-    ].filter(Boolean);
-    return `已扫描${target}，但没有发送催办：${reasons.join("；")}。请先补齐项目表中的负责人和时间。`;
-  }
-  return `已扫描${target}，目前没有依据理论日期和依赖关系需要提醒的节点，因此没有发送消息。`;
-}
-
 function formatProjectCreated(
   project: ProjectRecord & {
     externalUrl?: string;
@@ -1235,11 +1214,11 @@ function formatProjectCreated(
 ): string {
   const link = project.externalUrl ? `\n飞书项目表：${project.externalUrl}` : "";
   const permissionText = project.permissionOpened
-    ? "\n权限：已开放为拿到链接可编辑，并已给当前群编辑权限。"
+    ? "\n权限：已核实当前群可编辑，链接分享已关闭。"
     : project.permissionWarning
       ? `\n权限：自动开放失败，原因：${project.permissionWarning}`
       : "";
-  const scheduleText = schedule?.summary ? `\n已读取方案信息：${schedule.summary}。业务字段保持模板原样，后续由群消息更新。` : "";
+  const scheduleText = schedule?.summary ? `\n已读取方案信息：${schedule.summary}。业务字段保持模板原样，后续变更由负责人确认。` : "";
   return `已基于模板建立项目「${project.name}」，读取 ${project.milestones.length} 个进度节点。${scheduleText}${permissionText}${link}\n发送“项目表”可以查看当前节点。`;
 }
 

@@ -5,7 +5,7 @@ import {validResources,type Resources} from './resources.ts';
 import { verify } from 'node:crypto';
 import {taskGuides,type TaskAlert} from './task-alerts.ts';
 export type ProjectAlert={ref?:string;project:string;date:string;reason:'bot_outside_chat'|'delivery_unconfirmed'|'retry_exhausted'};
-export type Agent = {id:'consumer'|'project'|'contract'|'meeting';running:boolean;health:'healthy'|'attention'|'limited'|'down';connection:'connected'|'disconnected'|'unknown';pending:number|null;attention:number|null;lastSuccessAt:number|null;lastSuccessDate:string|null;taskScope:'daily'|'queue'|'summary';dataReadable:boolean;usage:Usage|null;projectAlerts?:ProjectAlert[];projectHistory?:Array<ProjectAlert & {closedAt:number}>;projectHistoryCount?:number;taskAlerts?:TaskAlert[];activity?:{kind:'messages'|'reviews'|'meetings';count:number;lastAt:number|null}};
+export type Agent = {id:'consumer'|'project'|'contract'|'meeting';running:boolean;health:'healthy'|'attention'|'limited'|'down';connection:'connected'|'disconnected'|'unknown';pending:number|null;attention:number|null;lastSuccessAt:number|null;lastSuccessDate:string|null;taskScope:'daily'|'queue'|'summary';dataReadable:boolean;deliveryMode?:'private'|'group';dailyTime?:string;dailyScheduleInvalid?:true;usage:Usage|null;projectAlerts?:ProjectAlert[];projectHistory?:Array<ProjectAlert & {closedAt:number}>;projectHistoryCount?:number;taskAlerts?:TaskAlert[];activity?:{kind:'messages'|'reviews'|'meetings';count:number;lastAt:number|null}};
 export type Packet={observedAt:number;agents:Agent[];resources?:Resources};
 export type Sample={at:number;states:HistoryState[]};
 export type MonitorState={packet:Packet;receivedAt:number;history:Sample[]};
@@ -21,10 +21,13 @@ export function parsePacket(value:unknown):Packet {
  if(!object(value)||!keys(value,['observedAt','agents','website','resources'])||!time(value.observedAt)||!Array.isArray(value.agents)||![3,4].includes(value.agents.length))return fail();
  const ids=new Set();
  for(const a of value.agents){
-  if(!object(a)||!keys(a,['id','running','health','connection','pending','attention','lastSuccessAt','lastSuccessDate','taskScope','dataReadable','usage','activity','projectAlerts','taskAlerts','projectHistory','projectHistoryCount']))return fail();
+  if(!object(a)||!keys(a,['id','running','health','connection','pending','attention','lastSuccessAt','lastSuccessDate','taskScope','dataReadable','usage','activity','projectAlerts','taskAlerts','projectHistory','projectHistoryCount','deliveryMode','dailyTime','dailyScheduleInvalid']))return fail();
   if(!['consumer','project','contract','meeting'].includes(String(a.id))||ids.has(a.id))return fail();ids.add(a.id);
   if(typeof a.running!=='boolean'||typeof a.dataReadable!=='boolean'||!['healthy','attention','limited','down'].includes(String(a.health))||!['connected','disconnected','unknown'].includes(String(a.connection))||!['daily','queue','summary'].includes(String(a.taskScope)))return fail();
   if(!(a.pending===null||count(a.pending))||!(a.attention===null||count(a.attention))||!(a.lastSuccessAt===null||time(a.lastSuccessAt))||!(a.lastSuccessDate===null||typeof a.lastSuccessDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(a.lastSuccessDate)))return fail();
+  if(a.deliveryMode!==undefined&&(a.id!=='meeting'||(a.deliveryMode!=='private'&&a.deliveryMode!=='group')))return fail();
+  if(a.dailyTime!==undefined&&(a.id!=='consumer'||typeof a.dailyTime!=='string'||!/^(?:0[0-9]|1[01]):[0-5][0-9]$/.test(a.dailyTime)))return fail();
+  if(a.dailyScheduleInvalid!==undefined&&(a.id!=='consumer'||a.dailyScheduleInvalid!==true||a.dailyTime!==undefined))return fail();
   if(a.taskAlerts!==undefined){
    const prefix={consumer:'daily_',contract:'contract_',meeting:'meeting_'}[String(a.id) as 'consumer'|'contract'|'meeting'];
    if(!prefix||!Array.isArray(a.taskAlerts)||!count(a.attention)||a.taskAlerts.length>Math.min(6,a.attention))return fail();

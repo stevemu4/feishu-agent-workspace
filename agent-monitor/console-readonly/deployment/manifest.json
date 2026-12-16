@@ -1,8 +1,0 @@
-{
-  "nginxBefore": "f709104e7c8f98ddcec41358f9bd9525436fd7ac6334c337653f74856a9e5ee3",
-  "files": {
-    "proxy.mjs": "8d11e85089554788f23dad19de7328749aa6aa31a2e6154312ef381fb12372e9",
-    "install-public-readonly.py": "29efd08d515535fefb81d8336079d3a61c8b8daca750fca4885e386f2f24fe4e",
-    "export_snapshot.py": "a3d2a2497a29f6fe66ae39d3d66c0fb88700ec4c0823773cad9108a521728019"
-  }
-}

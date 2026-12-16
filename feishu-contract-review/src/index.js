@@ -1,8 +1,7 @@
-import { startContractConsole } from './console/adapter.mjs';
 import { startRuntimeMonitor } from './monitor/telemetry.mjs';
 import { config, validateConfig } from './config.js';
 import { createEventDispatcher, createWsClient } from './feishu/client.js';
-import { onMessage, startReviewQueue, stopReviewQueue, reviewConsole } from './handlers/onMessage.js';
+import { onMessage, startReviewQueue, stopReviewQueue } from './handlers/onMessage.js';
 import { logger } from './util/logger.js';
 
 validateConfig();
@@ -10,7 +9,6 @@ validateConfig();
 startReviewQueue();
 const wsClient = createWsClient();
 startRuntimeMonitor(wsClient);
-startContractConsole({review:reviewConsole});
 
 wsClient.start({
   eventDispatcher: createEventDispatcher({

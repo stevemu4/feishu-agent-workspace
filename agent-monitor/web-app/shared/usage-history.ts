@@ -1,5 +1,5 @@
 import {verify} from 'node:crypto';
-import {validUsage,type Usage} from './usage.ts';
+import {validUsage,priceReasons,type Usage} from './usage.ts';
 export const AGENT_IDS=['consumer','project','contract','meeting'] as const;
 export type AgentId=typeof AGENT_IDS[number];
 export type DailyUsage={date:string;usage:Usage};
@@ -40,19 +40,27 @@ export function selectRange(params:URLSearchParams,now=Date.now()){
  if(range!=='custom'||!day(from)||!day(to)||from>to||to>today)throw Error('invalid_date_range');
  return {range,from,to};
 }
-export function summarizeArchive(months:UsageMonth[],from:string|null,to:string){
- if(!months.length)return null;
- const meteredSince=Math.min(...months.map(m=>m.meteredSince)),availableFrom=beijingDay(meteredSince),through=months.map(m=>m.through).sort().at(-1)!;
+export type Coverage=Pick<UsageMonth,'meteredSince'|'through'|'observedAt'>;
+export function summarizeArchive(months:UsageMonth[],from:string|null,to:string,index?:Coverage){
+ const coverage:Coverage[]=index?[...months,index]:months;
+ if(!coverage.length)return null;
+ const meteredSince=Math.min(...coverage.map(m=>m.meteredSince)),availableFrom=beijingDay(meteredSince),through=coverage.map(m=>m.through).sort().at(-1)!;
  const start=from||availableFrom;
  const days=months.flatMap(m=>m.days).filter(d=>d.date>=start&&d.date<=to).sort((a,b)=>b.date.localeCompare(a.date));
  const u:Usage={calls:0,failures:0,unpriced:0,lowerCny:0,upperCny:0,meteredSince,details:{from:start,to,pricingSnapshot:'2000-01-01',inputTokens:0,outputTokens:0,cacheHitTokens:0,modelCalls:0,searchCalls:0,fetchCalls:0,otherCalls:0}};
  for(const {usage:v} of days){for(const k of ['calls','failures','unpriced','lowerCny','upperCny'] as const)u[k]+=v[k];if(v.details){for(const k of ['inputTokens','outputTokens','cacheHitTokens','modelCalls','searchCalls','fetchCalls','otherCalls'] as const)u.details![k]+=v.details[k];if(v.details.pricingSnapshot>u.details!.pricingSnapshot)u.details!.pricingSnapshot=v.details.pricingSnapshot;}}
+ const counts={failed:0,provider:0,model:0,expired:0,missing:0,other:0};
+ for(const {usage:v} of days){
+  if(v.unpricedReasons)for(const k of priceReasons)counts[k]+=v.unpricedReasons[k];
+  else counts.other+=v.unpriced;
+ }
+ u.unpricedReasons=counts;
  // The collector uploads every month from the meter start to the current month, so an absent month means
  // "not archived yet", not "no calls". Report it instead of letting `through` imply full coverage.
  const have=new Set(months.map(m=>m.month)),gaps:string[]=[];
  for(let m=availableFrom.slice(0,7);m<=through.slice(0,7);m=shiftDay(m+'-28',4).slice(0,7))if(!have.has(m)&&m>=start.slice(0,7)&&m<=to.slice(0,7))gaps.push(m);
  // Presence of an archive (including an empty month) proves upload, not absence of lost local data.
  // No business-level daily coverage marker exists, so completeness must remain explicitly unknown.
- return {usage:u,days,availableFrom,through,gaps,completeness:'unverified' as const,updatedAt:Math.max(...months.map(m=>m.observedAt))};
+ return {usage:u,days,availableFrom,through,gaps,completeness:'unverified' as const,updatedAt:Math.max(...coverage.map(m=>m.observedAt))};
 }
 export type UsageHistoryResult={range:string;from:string|null;to:string;agents:Record<AgentId,ReturnType<typeof summarizeArchive>>};

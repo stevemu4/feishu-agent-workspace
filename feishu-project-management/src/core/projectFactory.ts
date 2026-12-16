@@ -10,6 +10,8 @@ export function createProjectRecord(input: ProjectCreateInput, template: Templat
     ownerId: input.ownerId,
     createdAt: now,
     active: true,
+    boundAt: input.boundAt,
+    external: input.external,
     milestones: template.map((item) => ({
       ...item,
       status: "未开始",

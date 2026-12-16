@@ -1,6 +1,4 @@
 import 'dotenv/config';
-import { applyOverrides } from './console/adapter-kit.mjs';
-applyOverrides('contract');
 
 function listFromEnv(value) {
   return (value || '')

@@ -63,6 +63,14 @@ export default function Ribbon({history,now,id,name,agent,currentAvailable,pageS
      })}
    </div>
    <div className="ribbonScale">{reading?<b>{reading}</b>:<><span>24 小时前</span><span>{[...slots.values()].some(s=>s?.health==='attention'||s?.health==='down')?'点告警格看详情':'12 小时前'}</span><span>{pageStale?'上次同步':'现在'}</span></>}</div>
+   {!!now&&<details className="slotList"><summary>按时段查看异常和采集空档</summary>
+     {Array.from({length:48},(_,i)=>last-i).filter(n=>slots.get(n)?.health!=='healthy').map(n=>{
+       const item=slots.get(n);
+       return <button type="button" key={n} aria-pressed={n===fixed} onClick={()=>{pin(n);track.current?.focus();}}>
+        {slotTime(n,now)} · {item?labels[item.health]:'无心跳'}</button>;
+     })}
+     {Array.from({length:48},(_,i)=>slots.get(last-i)).every(v=>v?.health==='healthy')&&<p>48 个时段均为正常。</p>}
+   </details>}
    {expanded&&selectedState&&<section id={detailId} className="ribbonDetails" aria-label={name+' 历史告警详情'}>
      <button type="button" onClick={()=>{close();track.current?.focus();}}>收起详情</button>
      <Details state={selectedState} name={name} agent={currentAvailable?agent:undefined}/>

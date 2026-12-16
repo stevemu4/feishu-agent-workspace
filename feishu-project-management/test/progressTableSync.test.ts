@@ -93,3 +93,43 @@ function milestoneForRefresh(id: string, name: string, plannedFinishAt: string):
     reminderCount: 0
   };
 }
+
+test("live completion, reassignment, cleared dates and duplicate rows guard actual reminder dispatch",async()=>{
+  const {InMemoryTableStore}=await import("../src/adapters/inMemoryTableStore.ts");
+  const {ReminderScanner}=await import("../src/core/reminderScanner.ts");
+  const {applyLiveReminderRows}=await import("../src/feishu/progressTableSync.ts");
+  const store=new InMemoryTableStore();
+  const names=["已交付","未排期","已改派","同名","无法识别人","状态完成"];
+  await store.saveTemplate("t",names.map(name=>({id:name,name,ownerId:"ou_Old",dependencyIds:[],plannedFinishAt:"2026-01-01"})));
+  const project=await store.createProjectFromTemplate({templateId:"t",chatId:"group",ownerId:"pm",projectName:"project"});
+  project.milestones[1].status="进行中";project.milestones[1].dependencyIds=["已改派"];
+  const records=[...names,"同名"].map((name,i)=>({record_id:String(i),fields:{
+    节点名称:name,理论日期:i===1?null:"2026-01-01",执行负责人:i===4?[]:[{id:"ou_New"}],
+    实际完成日期:i===0?"2026-01-01":null,状态:i===5?"已完成":"进行中"
+  }}));
+  const fields=Object.keys(records[0].fields);
+  const result=applyLiveReminderRows(project,fields,records);
+  assert.equal(result.skipped,3);
+  assert.equal(project.milestones[0].ownerId,"ou_New");
+  await store.updateProject(project);
+  const sends:string[][]=[];
+  const scanner=new ReminderScanner(store,{async sendGroupMessage(_,text,mentions){assert.doesNotMatch(text,/2099/);sends.push(mentions!);}});
+  const clock=()=>new Date("2026-01-02T09:00:00Z");
+  assert.deepEqual((await scanner.scan({},clock)).map(e=>e.milestoneId),["已改派"]);
+  assert.deepEqual(sends,[["ou_New"]]);
+  assert.deepEqual(await scanner.scan({},clock),[]);
+  assert.ok(applyLiveReminderRows(project,fields.filter(f=>f!=="实际完成日期"),records).skippedReason);
+});
+
+test("manual receipt identifies skipped rows even when other reminders were sent", async () => {
+  const {formatManualReminderResult}=await import("../src/core/reminderScanner.ts");
+  const {InMemoryTableStore}=await import("../src/adapters/inMemoryTableStore.ts");
+  const store=new InMemoryTableStore();
+  await store.saveTemplate("t",[{id:"n",name:"设计稿",ownerId:"ou_a",plannedFinishAt:"2026-09-10",dependencyIds:[]}]);
+  const project=await store.createProjectFromTemplate({templateId:"t",chatId:"group",ownerId:"pm",projectName:"project"});
+  project.milestones[0].reminderSkipReason="节点缺失、重名或绑定已变化";
+  const receipt=formatManualReminderResult(project,1);
+  assert.match(receipt,/发送 1 条催办/);
+  assert.match(receipt,/重名或绑定已变化/);
+  assert.throws(()=>assertDeadlineRefreshSucceeded({skippedReason:"name_deadline_owner_or_completion_not_unique"}),/实际完成日期/);
+});

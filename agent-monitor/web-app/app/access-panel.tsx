@@ -25,7 +25,7 @@ export default function AccessPanel({label,tone,syncedAt,pageStale,receivedAt,ag
   <section aria-labelledby="ac-data">
    <h2 id="ac-data">上传了什么</h2>
    <dl className="rules">
-    <div><dt>会上传</dt><dd>运行和连接状态、任务数量和时间、异常任务的期号、合同标题或任务简称、短编号、时间、原因类别及异常日报项目名、已记录的 API 调用和费用汇总，以及 CPU、内存和系统磁盘用量。</dd></div>
+    <div><dt>会上传</dt><dd>运行和连接状态、任务数量和时间、最近操作的动作类别与脱敏回执、异常任务的期号、合同标题或任务简称、短编号、时间、原因类别及异常日报项目名、已记录的 API 调用和费用汇总，以及 CPU、内存和系统磁盘用量。</dd></div>
     <div><dt>不会上传</dt><dd>合同正文、群聊内容、原始日志、模型 API Key、签名私钥。</dd></div>
     <div><dt>签名校验</dt><dd>每次上报都校验来源和时间。重复发送旧记录不会延长在线状态。</dd></div>
    </dl>

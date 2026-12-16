@@ -54,22 +54,44 @@ export class ConfirmationBitable implements ConfirmationBackend {
     const table=await this.access.pickTable(appToken);
     if (!table?.table_id) throw new Error("没有找到项目进度表。");
     const names=await this.access.fields(appToken,table.table_id);
-    const nameField=["关键任务板块","里程碑/节点名称","节点名称","任务名称","任务"].find(n=>names.includes(n));
+    const nameFields=["关键任务板块","里程碑/节点名称","节点名称","任务名称","任务"].filter(n=>names.includes(n));
+    const nameField=nameFields.length===1 ? nameFields[0] : undefined;
+    if (project.milestones.filter(m=>m.name.trim()===milestone.name.trim()).length!==1) throw new Error("本地节点重名。");
     if (!nameField || Object.keys(patch).some(k=>!names.includes(NAMES[k as keyof ConfirmationPatch]))) throw new Error("项目表缺少需要核验的字段。");
-    const rows=(await this.access.rows(appToken,table.table_id)).filter(row=>{
-      const raw=row.fields?.[nameField]; const text=Array.isArray(raw)?raw.map(x=>x?.text||"").join(""):String(raw||"");
-      return text.trim()===milestone.name.trim();
-    });
-    if (rows.length!==1 || !rows[0].record_id) throw new Error("节点行不存在或重名，请先在项目表核对。");
-    const row=rows[0],current=snapshotConfirmedFields(row.fields||{});
+    const tableId = table.table_id;
+    const findRow = async () => {
+      const rows=(await this.access.rows(appToken,tableId)).filter(row=>{
+        const raw=row.fields?.[nameField];
+        const text=Array.isArray(raw)?raw.map(x=>x?.text||"").join(""):String(raw||"");
+        return text.trim()===milestone.name.trim();
+      });
+      if (rows.length!==1 || !rows[0].record_id) throw new Error("节点行不存在或重名，请先在项目表核对。");
+      return rows[0];
+    };
+    const row=await findRow(),current=snapshotConfirmedFields(row.fields||{});
+    const mapped=project.external?.rows?.filter(r=>r.name===milestone.name.trim());
+    if (mapped && mapped.length!==1) throw new Error("绑定时节点行不存在或重名。");
+    const target = mapped ? {tableId:project.external?.tableId,recordId:mapped[0].recordId} : item.target;
+    if (!target) {
+      // Old projects: expose the resolved row and baseline for a new confirmation first.
+      return { kind:"conflict" as const, current, target:{tableId,recordId:row.record_id} };
+    }
+    if (target.tableId!==tableId || target.recordId!==row.record_id) throw new Error("项目表或节点行绑定已变化。");
     const decision=compareConfirmation(current,item.baseline,patch);
     if (decision==="conflict") return {kind:"conflict" as const,current};
     if (decision==="write") {
+      const changed = Object.fromEntries(Object.entries(patch).filter(([key,value]) =>
+        current[key as keyof ConfirmationPatch]!==value));
       const response=await this.access.update({
         path:{app_token:appToken,table_id:table.table_id,record_id:row.record_id},
-        params:{user_id_type:"open_id"},data:{fields:buildConfirmedFields(patch) as any}
+        params:{user_id_type:"open_id"},data:{fields:buildConfirmedFields(changed)}
       });
       if (response.code!==0) throw new Error("飞书未确认写入成功。");
+      const received = await findRow();
+      if (received.record_id!==row.record_id ||
+          compareConfirmation(snapshotConfirmedFields(received.fields||{}),item.baseline,patch)!=="already_applied") {
+        throw new Error("飞书回读不一致，请核验。");
+      }
     }
     return {kind:"applied" as const};
   }

@@ -1,12 +1,13 @@
+import {loginPath,type Query} from '../../../shared/navigation';
 import {redirect} from 'next/navigation';
 import {monitorRole} from '../../../lib/auth';
 import Dashboard from '../../dashboard';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Access() {
+export default async function Access({searchParams}:{searchParams:Promise<Query>}) {
   const role = await monitorRole();
-  if (!role) redirect('/login');
+  if (!role) redirect(loginPath('/access',await searchParams));
   if (role === 'admin') return <Dashboard view="access"/>;
 
   return <main className="monitorPage">

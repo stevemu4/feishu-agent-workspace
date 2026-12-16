@@ -10,7 +10,7 @@ const NOT_STARTED_RE = /(未开始|还没开始|没开始)/;
 const NOT_COMPLETED_RE = /(未完成|没完成|没有完成|还没做完|尚未完成)/;
 const QUESTION_RE = /(吗|么|是不是|是否|有没有|完成没|好了没|什么时候|进展如何|怎么样|怎样)[？?]?$/;
 const OWNER_ASSIGNMENT_RE = /(执行负责人|负责人|责任人|由|交给|是我负责|我来负责|我负责)/;
-const DIRECT_PROGRESS_WORDS_RE = /(进度|节点|里程碑|未开始|进行中|推进中|在做|处理中|完成|做完|搞定|确认|延期|推迟|卡住|阻塞|计划|预计|负责人|责任人|执行负责人|由.+负责|交给|deadline|DDL|本周|这周|下周|今天|明天|后天|\d{1,2}月\d{1,2}|周[一二三四五六日天])/i;
+const DIRECT_PROGRESS_WORDS_RE = /(进度|节点|里程碑|未开始|进行中|推进中|在做|处理中|完成|做完|搞定|确认|延期|推迟|卡住|阻塞|计划|预计|负责人|责任人|执行负责人|由.+负责|我来负责|我负责|交给|deadline|DDL|本周|这周|下周|今天|明天|后天|\d{1,2}月\d{1,2}|周[一二三四五六日天])/i;
 const OWNER_INFER_PROGRESS_WORDS_RE = /(完成|做完|搞定|确认|延期|推迟|卡住|阻塞|计划完成|预计.+完|这周.+完|本周.+完|周[一二三四五六日天].+完|能.+完|deadline|DDL)/i;
 
 export function extractProgressUpdate(
@@ -88,20 +88,27 @@ function inferStatus(text: string): MilestoneStatus | undefined {
   return undefined;
 }
 
-function inferOwner(
+export function inferOwner(
   text: string,
   senderId: string,
   candidates: Array<{ id: string; name: string }>
 ): { id: string; name: string } | undefined {
   if (!OWNER_ASSIGNMENT_RE.test(text)) return undefined;
-  if (/(我是|我来|我负责|是我负责)/.test(text) && senderId) {
+  if (/[?？]|不负责|不是我|谁负责|是否|暂定/.test(text)) return undefined;
+  if (/(?:我来负责|我负责|由我负责|负责人是我)/.test(text) && senderId) {
     const sender = candidates.find((item) => item.id === senderId);
     return { id: senderId, name: sender?.name || "消息发送人" };
   }
 
-  return candidates
-    .filter((candidate) => candidate.id && candidate.name && text.includes(candidate.name))
-    .sort((left, right) => right.name.length - left.name.length)[0];
+  const matches = candidates.filter(candidate => {
+    if (!candidate.id || !candidate.name) return false;
+    const pos = text.indexOf(candidate.name);
+    if (pos < 0) return false;
+    const before = text.slice(0, pos);
+    const after = text.slice(pos + candidate.name.length);
+    return /(?:负责人|责任人|交给|由)\s*(?:是|为|[:：])?\s*@?$/.test(before) || /^\s*(?:来)?负责/.test(after);
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function summarize(text: string): string {

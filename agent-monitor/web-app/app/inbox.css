@@ -1,0 +1,76 @@
+.agentOps .topbar nav{grid-template-columns:repeat(4,1fr)}
+.agentOps .topbar nav::after{width:calc((100% - 6px)/4)}
+.agentOps .workbench{display:grid;grid-template-columns:198px minmax(0,1fr);margin:22px auto;width:min(1440px,96%);padding:0;max-width:none;min-height:calc(100dvh - 128px);background:var(--sheet);border:1px solid var(--rule);border-radius:14px;overflow:hidden}
+.workbench :is(h1,h2,h3,p,dl,dd){margin:0}
+.workbench button,.workbench select,.workbench input{font:inherit;color:inherit;cursor:pointer;background:none;border:0;border-radius:6px;padding:8px 11px;text-align:left}
+.workbench :is(button,input,select,a):focus-visible{outline:3px solid #bc8120;outline-offset:-2px}
+.workbench button:disabled{opacity:.55;cursor:default}
+.workbench .folders{display:flex;flex-direction:column;gap:26px;padding:24px 12px;background:#17283b;color:#d9e3ed;font-size:14px}
+.folders h1,.inboxTop,.wbActions,.wbTools,.query>div,.queueItem span,.inboxTop button{display:flex;align-items:center;gap:9px}
+.workbench .folders h1{font-size:18px;color:white;font-weight:650;padding-left:9px}
+.folders svg{color:#8edbc1}.folders button{display:flex;justify-content:space-between;width:100%;margin-bottom:5px}
+.folders button b{font-size:12px;padding:1px 6px;background:#ffffff16;border-radius:5px}
+.folders button[aria-pressed=true],.folders button:hover{background:#304864;color:white}
+.workbench .folders h2,.workbench .folders p{font-size:12px;color:#b1c2d6;padding:8px 11px;line-height:1.9}
+.workbench .folders p{margin-top:auto;border-top:1px solid #ffffff24}
+.workspace,.panes>*,.workbench article{min-width:0}
+.workspace{display:flex;flex-direction:column}
+.inboxTop{padding:16px 24px;border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.inboxTop h2{font-size:20px;margin-right:auto}
+.inboxTop span,.wbTools,.wbNote,.query,.queueItem span,.nothing,.wbKicker{font-size:13px;color:var(--ink-3)}
+.workbench .inboxTop button,.wbTools button,.wbActions button{border:1px solid var(--rule);font-size:13px}
+.inboxTop .bad{color:var(--down)}
+.panes{display:grid;grid-template-columns:minmax(295px,35%) minmax(0,1fr);flex:1}
+.queuePane{border-right:1px solid var(--rule);overflow:auto;max-height:calc(100dvh - 204px)}
+.query{padding:16px 18px 9px;position:sticky;top:0;background:var(--sheet);border-bottom:1px solid var(--rule);z-index:1}
+.query input{cursor:text;background:var(--well);padding:11px;width:100%;border:1px solid var(--rule);color:var(--ink)}
+.query select{padding:9px 0;color:var(--ink);background:var(--sheet)}
+.query small{font-size:12px;margin-right:auto}
+.workbench .queueItem{display:block;width:100%;border-bottom:1px solid var(--rule);border-radius:0;padding:17px 19px;overflow-wrap:anywhere}
+.queueItem strong{display:block;font-size:15px;margin:9px 0}
+.queueItem span,.wbTools{justify-content:space-between}
+.queueItem span small,.queueItem code{font-size:12px}
+.queueItem em{font-style:normal}.queueItem:hover,.query button:hover,.wbTools button:hover,.wbActions button:hover,.inboxTop button:hover{background:var(--well)}
+.queueItem[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 9%,var(--sheet));box-shadow:inset 4px 0 var(--accent)}
+.evidence{background:var(--well);padding:22px clamp(18px,2.4vw,36px);outline:none;overflow-wrap:anywhere;scroll-margin-top:135px}
+.wbTools>div{display:flex;gap:6px}
+.evidence article{background:var(--sheet);border:1px solid var(--rule);padding:clamp(18px,2vw,32px);border-radius:11px;margin:18px 0}
+.workbench article h2{font-size:23px;margin:10px 0 12px;line-height:1.5}
+.workbench article h3{font-size:15px}
+.wbReason{background:var(--well);color:var(--accent);padding:11px 14px;border-radius:6px;font-size:14px}
+.wbReason:is(.attention,.later),.wbAlert{color:var(--warn);background:color-mix(in srgb,var(--f-warn) 12%,var(--sheet))}
+.wbAlert{font-size:14px;padding:10px 20px}
+.workbench dl{display:grid;grid-template-columns:1fr 1fr;margin:18px 0 24px;border:1px solid var(--rule);border-radius:8px}
+.workbench dl>div{padding:13px 15px}.workbench dt{font-size:12px;color:var(--ink-3)}.workbench dd{font-size:14px;font-weight:600;margin-top:3px}
+.workbench .advice{line-height:1.85;margin:8px 0 24px;color:var(--ink-2);font-size:14px}
+.wbActions{justify-content:flex-end;flex-wrap:wrap;border-top:1px solid var(--rule);padding-top:18px}
+.workbench a,.query button,.nothing button{color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.workbench .wbActions a{background:var(--active);color:var(--active-ink);padding:10px 15px;font-size:13px;border-radius:6px;text-decoration:none}
+.workbench .nothing{padding:36px 20px;text-align:center}.wbNote{line-height:1.8}
+@media(max-width:1100px){
+ .agentOps .workbench{grid-template-columns:minmax(0,1fr)}
+ .workbench .folders{display:block;padding:9px}
+ .workbench .folders :is(h1,.assistants,p),.shortcuts{display:none}
+ .folders>div{display:flex;justify-content:space-evenly}.folders button{justify-content:center;gap:6px;margin:0}
+}
+@media(max-width:760px){
+ .agentOps .workbench{width:95%;margin:12px auto;border-radius:9px}
+ .agentOps .topbar nav a{padding:0 3px;font-size:12px}
+ .workbench .folders button{padding:8px 1px;flex-direction:column;align-items:center;font-size:13px}
+ .panes{display:block}.queuePane{max-height:47dvh;border:0}
+ .inboxTop{padding:10px;gap:6px}.inboxTop h2{font-size:16px}.inboxTop span{font-size:11px}
+ .workbench .inboxTop button{padding:6px 8px}
+ .query{padding:10px 12px 0}.query input{font-size:16px;padding:7px}
+ .workbench .queueItem{padding:13px 14px}
+ .evidence{padding:14px 10px}.workbench article h2{font-size:19px}
+ .workbench dl>div{padding:11px}.workbench dd{font-size:13px}
+}
+
+.workbench .serviceSummary a{display:grid;align-items:center;gap:12px;grid-template-columns:1fr 1fr auto auto;border-top:1px solid var(--rule);padding:19px 4px;color:var(--ink);font-size:14px;text-decoration:none}
+.serviceSummary a:hover{background:var(--well)}
+.serviceSummary a small,.serviceSummary a span:last-child{color:var(--ink-3);font-weight:400}
+.serviceSummary [data-ready]{color:var(--warn);font-size:13px}
+.serviceSummary [data-ready=true]{color:var(--accent)}
+.serviceSummary [data-ready]::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:currentColor}
+.workbench .serviceSummary .advice{border-top:1px solid var(--rule);padding-top:18px;margin:0}
+@media(max-width:480px){.workbench .serviceSummary a{font-size:13px;gap:4px;padding:15px 0}.serviceSummary [data-ready]{font-size:12px}}

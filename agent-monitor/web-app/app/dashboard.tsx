@@ -1,4 +1,6 @@
 'use client';
+import {useSearchParams} from 'next/navigation';
+import {agentFilter} from '../shared/navigation';
 import Link from 'next/link';
 import AgentCard,{type AgentMeta} from './agent-card';
 import CostTable from './cost-table';
@@ -11,10 +13,10 @@ import {verdictParts,heartbeatLabel,rangeLabel} from '../shared/monitor-view';
 import {useMonitor,useSnapshotTime} from './monitor-provider';
 import {FreshnessMeta,Fold} from './components/motion-ui';
 const META:AgentMeta[]=[
- {id:'consumer',name:'消费日报',tag:'资讯采集与日报',scope:'每天上午 10:00 推送到飞书'},
+ {id:'consumer',name:'消费日报',tag:'资讯采集与日报',scope:'日报时间未上报'},
  {id:'project',name:'项目管理',tag:'进度跟踪与提醒',scope:'项目进度、到期提醒、每日汇总'},
  {id:'contract',name:'合同审阅',tag:'合同解析与审阅',scope:'接收文件、风险分析、审阅回执'},
- {id:'meeting',name:'会议纪要',tag:'纪要整理与事项汇总',scope:'只在私聊里回复，群发已关闭'},
+ {id:'meeting',name:'会议纪要',tag:'纪要整理与事项汇总',scope:'纪要回复模式未上报'},
 ];
 const stamp=(t:number|null|undefined)=>t?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(t):'暂无记录';
 const WARN=['down','stale','attention'];
@@ -37,14 +39,20 @@ function RefreshButton({access}:{access:boolean}){
 export default function Dashboard({view='overview'}:{view?:'overview'|'agents'|'access'}){
   const {status,costs,suffix}=useMonitor(),data=status.result;
   const {now,expired,pageStale}=useSnapshotTime(data,status.at);
-  const [filter,setFilter]=useState('all');
+  const params=useSearchParams(),filter=agentFilter(params.get('filter'));
+  function setFilter(key:string){
+   if(view!=='agents')return;
+   const url=new URL(location.href);
+   if(key==='all')url.searchParams.delete('filter');else url.searchParams.set('filter',key);
+   url.hash='';window.history.replaceState(null,'',url);
+  }
   const access=view==='access',detail=view==='agents';
   const pageTitle=access?'接入与权限':detail?'全部 Agent':'运行总览';
   const all=data?.packet?.agents;
   const state=(id:string)=>!data?(status.error?'unknown':'loading'):!data.packet?'missing':expired?'stale':all?.find(a=>a.id===id)?.health??'missing';
   const category=(id:string)=>WARN.includes(state(id))?'attention':state(id)==='healthy'?'healthy':'wait';
-  const groups=[['all','全部',META.length],['attention','需处理',META.filter(m=>category(m.id)==='attention').length],['wait','等待验证',META.filter(m=>category(m.id)==='wait').length]] as const;
-  const activeFilter=groups.some(([key,,n])=>key===filter&&n)?filter:'all';
+  const groups=[['all','全部',META.length],['healthy','正常',META.filter(m=>category(m.id)==='healthy').length],['attention','需处理',META.filter(m=>category(m.id)==='attention').length],['wait','等待验证',META.filter(m=>category(m.id)==='wait').length]] as const;
+  const activeFilter=filter;
   const pulse=heartbeatLabel(!!data,!!data?.receivedAt,expired,pageStale,status.error);
   const verdict=verdictParts({hasData:!!data,error:status.error,hasPacket:!!data?.packet,expired,pageStale,agents:META.map(m=>({id:m.id,name:m.name,status:state(m.id)}))});
   function target(id:string){return '/agents'+suffix+'#'+id;}
@@ -83,13 +91,14 @@ export default function Dashboard({view='overview'}:{view?:'overview'|'agents'|'
       <section className="board" aria-labelledby="board-title">
         <div className="sectionHead"><h2 id="board-title">{detail?'Agent 详情':'Agent 状态'}</h2><div className="legend">{[['ok','正常'],['wait','待验证'],['warn','关注'],['down','离线'],['gap','无心跳']].map(([key,label])=><span key={key}><i style={{background:'var(--f-'+key+')'}}/>{label}</span>)}</div></div>
         {detail&&<div className="agentTools">
-        {!!all&&groups.slice(1).some(([, ,n])=>n>0)&&<div className="filters" aria-label="状态筛选">{groups.filter(([, ,n])=>n).map(([key,label,n])=><button key={key} aria-pressed={activeFilter===key} onClick={()=>setFilter(key)}>{label} {n}</button>)}</div>}
+        {!!all&&<div className="filters" aria-label="状态筛选">{groups.map(([key,label,n])=><button key={key} aria-pressed={activeFilter===key} onClick={()=>setFilter(key)}>{label} {n}</button>)}</div>}
         <UsageFilter costs={costs} showLabel/>
         </div>}
         <ol className={detail?'lanes':'lanes compactGrid'}>{META.filter(m=>!detail||activeFilter==='all'||category(m.id)===activeFilter).map(meta=>
           <AgentCard key={meta.id} href={target(meta.id)} costTitle={title} variant={detail?'full':'compact'} meta={meta} agent={all?.find(a=>a.id===meta.id)}
             currentAvailable={!status.error&&!pageStale&&!expired&&!!data?.receivedAt&&now-data.receivedAt<=180000} status={state(meta.id)} pageStale={pageStale} history={data?.history??[]} historyNow={now} archive={costs.result?.agents[meta.id as keyof typeof costs.result.agents]}
             range={costs.result??undefined} usageBusy={costs.busy} usageError={costs.error}/>)}</ol>
+        {detail&&all&&groups.some(([k,,n])=>k===filter&&!n)&&<p role="status">当前筛选没有匹配项。<button className="linkBtn" onClick={()=>setFilter('all')}>清除筛选</button></p>}
       </section>
       {!detail&&<section className="costs"><div className="costHead"><h2>API 费用</h2><UsageFilter costs={costs}/></div><CostTable meta={META} costs={costs}/></section>}
     </>}

@@ -40,7 +40,7 @@ export function InlineLogout(){
   useEffect(()=>{
     if(!confirm) return;
     cancel.current?.focus();
-    const timer=setTimeout(()=>setConfirm(false),3500);
+    const timer=setTimeout(()=>{if(root.current?.contains(document.activeElement))close();else setConfirm(false);},3500);
     const outside=(e:PointerEvent)=>{if(!root.current?.contains(e.target as Node)) setConfirm(false);};
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape') close();};
     document.addEventListener('pointerdown',outside);document.addEventListener('keydown',key);

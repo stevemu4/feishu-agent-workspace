@@ -95,7 +95,6 @@ export interface Part {
   nextCheckAt?: number;
 }
 export interface Job {
-  consoleSubmission?: boolean;
   id: string;
   chatId: string;
   actorId: string;
@@ -116,12 +115,13 @@ export interface Job {
   outcome?: 'report' | 'error' | 'notice';
   parts: Part[];
 }
+export type InboxEntry = import('./links.ts').Incoming & { privateReply?: boolean };
 export interface State {
   version: 1;
   bindings: Record<string, Binding>;
   jobs: Record<string, Job>;
   events: Record<string, number>;
-  inbox?: Record<string, { id: string; chatId: string; actorId: string; text: string; sourceChatId?: string }>;
+  inbox?: Record<string, InboxEntry>;
 }
 export class AgentError extends Error {
   code: string;

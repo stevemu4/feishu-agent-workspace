@@ -36,7 +36,12 @@ export class ConfirmationController {
   private async execute(command: ConfirmationCommand,scope: ConfirmationScope): Promise<void> {
     if (command.action==="list") {
       const items=await this.center.list(scope,command.deferred),page=Math.max(1,command.page||1),pageSize=3;
-      await this.presenter.sendGroupMessage(scope.chatId,`**${command.deferred?"暂缓事项":"待确认事项中心"}**\n共 ${items.length} 项，第 ${page} 页。`+(items.length?`\n更多：/待确认 ${command.deferred?"暂缓列表 ":""}${page+1}`:"\n晚间日报会统一收录不确定事项；白天可在项目群回复原消息，发送 /待确认 收录。"));
+      const pages=Math.ceil(items.length/pageSize);
+      const prefix=command.deferred?"/待确认 暂缓列表 ":"/待确认 ";
+      const navigation=!items.length ? "暂无事项。"
+        : page>pages ? `已到末页，查看第 ${pages} 页：${prefix}${pages}`
+        : `第 ${page} / ${pages} 页。`+(page<pages ? `\n更多：${prefix}${page+1}` : "已到末页。");
+      await this.presenter.sendGroupMessage(scope.chatId,`**${command.deferred?"暂缓事项":"待确认事项中心"}**\n共 ${items.length} 项，${navigation}`);
       for (const item of items.slice((page-1)*pageSize,page*pageSize)) await this.show(item,scope);
       return;
     }

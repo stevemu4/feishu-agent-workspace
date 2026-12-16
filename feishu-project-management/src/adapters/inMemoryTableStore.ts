@@ -48,6 +48,10 @@ export class InMemoryTableStore implements TableStore {
   }
 
   async updateProject(project: ProjectRecord): Promise<void> {
+    const boundId = this.chatProjectIndex.get(project.chatId);
+    if (project.active && boundId !== project.id && (boundId || this.projects.has(project.id))) {
+      throw new Error("项目绑定已变化，不能用旧记录覆盖当前项目。");
+    }
     this.projects.set(project.id, structuredClone(project));
     if (project.active) {
       this.chatProjectIndex.set(project.chatId, project.id);

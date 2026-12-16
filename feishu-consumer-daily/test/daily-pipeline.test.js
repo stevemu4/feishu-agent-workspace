@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
+function previewProcess(args, {cwd,env,timeout=15000}) {
+  return execFileSync(process.execPath,args,{cwd,env,timeout,encoding:'utf8'});
+}
+
 test('real preview entry sequences discovery, evidence and offline editing; refresh reruns discovery', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-pipeline-'));
   try {
@@ -40,7 +44,7 @@ if (args.includes('--search')) {
       REPORT_TOTAL_TIMEOUT_MS: '10000',
     };
     const entry = fileURLToPath(new URL('../src/index.js', import.meta.url));
-    const preview = refresh => execFileSync(process.execPath, [entry, '--preview-daily', date, ...(refresh ? ['--refresh'] : [])], { cwd: dir, env, timeout: 15000, encoding: 'utf8' });
+    const preview = refresh => previewProcess([entry, '--preview-daily', date, ...(refresh ? ['--refresh'] : [])], {cwd:dir,env});
     const output = preview(false);
     assert.match(output, /daily_discovery_web_search/);
     assert.match(output, /daily_edit_start/);
@@ -61,4 +65,9 @@ if (args.includes('--search')) {
     assert.equal(recorded.length, 6);
     assert.ok(recorded[3].includes('--search'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('offline CLI harness still fails a hung preview at its timeout',()=>{
+  assert.throws(()=>previewProcess(['--eval','setInterval(()=>{},1000)'],
+    {timeout:100,env:{}}),error=>error.code==='ETIMEDOUT');
 });

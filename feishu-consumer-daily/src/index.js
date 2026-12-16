@@ -1,14 +1,12 @@
 import {contentWritesAllowed,withoutContentWrites} from './content-context.js';
-import { applyOverrides } from './console/adapter-kit.mjs';
-import { startConsumerConsole } from './console/adapter.mjs';
 import { fileURLToPath } from 'node:url';
 import { HELP_TEXT, parseTargetDate, parseDateRange, isValidDateRange, parseReportCommand } from './commands.js';
-import { PreferenceStore, parsePreferenceCommand, describePreferences } from './preferences.js';
+import { PreferenceStore, parsePreferenceCommand, describePreferences, preferenceFingerprint, prioritizeEvidence } from './preferences.js';
 import { EvidenceReports, dailyRequest } from './evidence-reports.js';
 import { deliveredHistory, newsFromReport } from './report-history.js';
 import { ConversationStore, messageInput, isFollowup, selectConversationSources, answerFromSources, extractNewsUrls, readLinkedArticle, downloadMessageImage, describeImage, canManagePreferences } from './conversation.js';
 import { usageMeter, beijingDay, describeUsage } from './usage.js';
-import { markHealth, healthSnapshot, startHealthServer, startExternalHeartbeat } from './health.js';
+import { setDailySchedule, markHealth, healthSnapshot, startHealthServer, startExternalHeartbeat } from './health.js';
 import { startWsWatchdog, WS_PING_TIMEOUT_SECONDS } from './ws-watchdog.js';
 import dotenv from 'dotenv';
 import fs from 'node:fs';
@@ -22,7 +20,7 @@ import { generateValidatedJson } from './validated-json.js';
 import { readDeepseekPage } from './deepseek-reader.js';
 import { buildEvidencePrompt, parseSelection, renderEvidenceReport, filterSelection, validateSelection } from './evidence-editor.js';
 import { buildSummaryPrompt, parseSummary, validateSummary } from './daily-summary.js';
-import { dailyTiming } from './daily-timing.js';
+import { dailyTiming, dailySchedule } from './daily-timing.js';
 import { atomicJson, JobLedger, jobId, processJob, dueReports, shiftDate, dailyDeliveryDeadline, expireDailyJobs } from './job-ledger.js';
 import * as lark from '@larksuiteoapi/node-sdk';
 import { runCodexReport, runPrimaryWithFallback } from './codex-provider.js';
@@ -61,7 +59,6 @@ import {
 dotenv.config({ path: process.env.BOT_CONFIG_FILE || 'bot-config.env' });
 dotenv.config();
 
-applyOverrides('consumer');
 const env = {
   feishuAppId: process.env.FEISHU_APP_ID,
   feishuAppSecret: process.env.FEISHU_APP_SECRET,
@@ -153,6 +150,9 @@ const selfMediaGenerationLimiter = new AsyncLimiter(1);
 const searchClient = new SearchClient({ apiKey: env.searchApiKey });
 const generationBudgetMs = Number(process.env.REPORT_TOTAL_TIMEOUT_MS || 420000);
 const primaryTimeoutMs = Math.min(env.codexTimeoutMs, Number(process.env.PRIMARY_TIMEOUT_MS || 120000));
+const schedule = dailySchedule(env);
+setDailySchedule(schedule);
+if (schedule.issue) console.warn(schedule.issue);
 const dailyLimits = dailyTiming();
 const discoveryTimeoutMs = dailyLimits.discoveryTimeoutMs;
 const discoveryVersion = env.dailyDiscoveryProvider === 'deepseek' ? DEEPSEEK_DISCOVERY_VERSION : DISCOVERY_VERSION;
@@ -502,7 +502,7 @@ function splitMessage(text, maxLength) {
   return parts;
 }
 
-async function generateConsumerReport(targetDate, { refresh = false } = {}) {
+async function generateConsumerReport(targetDate, { refresh = false, preferences } = {}) {
   const packetPath = path.join(runtimeDir, 'evidence', `${targetDate}.${discoveryProfile}.json`);
   let evidence;
   if (!refresh && fs.existsSync(packetPath)) {
@@ -528,7 +528,8 @@ async function generateConsumerReport(targetDate, { refresh = false } = {}) {
     if(contentWritesAllowed())atomicJson(packetPath, { parserVersion: 3, discoveryProfile, discoveryProvider: discovery.provider, createdAt: Date.now(), targetDate, evidence });
   }
   logEvent('daily_edit_start', { date: targetDate, articles: evidence.length, model: env.generationProvider === 'codex' ? env.dailyCodexModel : env.llmModel });
-  const prompt = buildEvidencePrompt(targetDate, evidence);
+  evidence = prioritizeEvidence(evidence, preferences);
+  const prompt = buildEvidencePrompt(targetDate, evidence, {preferences});
   const { selection, rejected } = await runDailyEditorialStage(prompt, text => filterSelection(parseSelection(text), evidence, targetDate), 'edit');
   if (rejected.length && contentWritesAllowed()) logEvent('editor_items_rejected', { date: targetDate, rejected });
   const { items } = validateSelection(selection, evidence, targetDate);
@@ -538,7 +539,7 @@ async function generateConsumerReport(targetDate, { refresh = false } = {}) {
   const summary = await runDailyEditorialStage(buildSummaryPrompt(items, targetDate), text => validateSummary(parseSummary(text), items), 'summary');
   const report = renderEvidenceReport(selection, evidence, targetDate, summary);
   assertConsumerReportQuality(report, targetDate);
-  atomicJson(path.join(runtimeDir, 'evidence', `${targetDate}.${reportCacheProfile}.selection.json`), { selection, rejected, summary, evidenceIds: evidence.map(e => e.id) });
+  if (contentWritesAllowed()) atomicJson(path.join(runtimeDir, 'evidence', `${targetDate}.${reportCacheProfile}${preferenceSuffix(preferences)}.selection.json`), { selection, rejected, summary, evidenceIds: evidence.map(e => e.id) });
   if (items.length < 6) logEvent('coverage_low', { date: targetDate, articles: evidence.length, selected: items.length });
   logEvent('daily_edit_complete', { date: targetDate, selected: items.length, summaryValidated: true });
   return report;
@@ -570,7 +571,7 @@ async function collectConsumerSeedContext(targetDate) {
     searchTavily: env.searchProvider === 'tavily' && env.searchApiKey ? collectSearchContext : null,
   });
   const context = prepareReportForDelivery(result.context);
-  atomicJson(path.join(runtimeDir, 'discovery', `${targetDate}.${discoveryProfile}.json`), {
+  if(contentWritesAllowed())atomicJson(path.join(runtimeDir, 'discovery', `${targetDate}.${discoveryProfile}.json`), {
     version: discoveryVersion, targetDate, createdAt: Date.now(), provider: result.provider,
     model: result.model || null, metrics: result.metrics || null, context,
   });
@@ -1467,7 +1468,7 @@ async function handleMessage(event) {
     if(/^(本月)?用量$/.test(command)){const from=command==='本月用量'?beijingDay().slice(0,7)+'-01':beijingDay();await replyText(messageId,describeUsage(usageMeter.summary(from)));return;}
     if(command==='状态') {
       const h=healthSnapshot({jobs:activeHealthJobs()});
-      await replyText(messageId,`消费资讯助手${h.ok?'运行正常':'需要检查运行状态'}。\n日报与区间报告：DeepSeek搜索＋原文核验＋编辑总结。\n定时推送：${pad2(env.dailyReportHour)}:${pad2(env.dailyReportMinute)}，当天12:00截止补发。\n当前报告缓存30分钟，历史报告7天；刷新可重新生成。\n独立离线告警：${h.externalMonitoringConfigured?'心跳地址已配置，需以外部服务告警验收为准':'尚未接入外部监控服务'}。\n自媒体热点已暂停。`);return;
+      await replyText(messageId,`消费资讯助手${h.ok?'运行正常':'需要检查运行状态'}。\n日报与区间报告：DeepSeek搜索＋原文核验＋编辑总结。\n定时推送：${schedule.time||'未启用'}，当天12:00截止补发。${schedule.issue}\n当前报告缓存30分钟，历史报告7天；刷新可重新生成。\n独立离线告警：${h.externalMonitoringConfigured?'心跳地址已配置，需以外部服务告警验收为准':'尚未接入外部监控服务'}。\n自媒体热点已暂停。`);return;
     }
     const pref=parsePreferenceCommand(command);
     if(pref) {
@@ -1597,23 +1598,23 @@ async function getDailyReport(targetDate, options = {}) {
   if(options.preview&&contentWritesAllowed())return withoutContentWrites(()=>getDailyReport(targetDate,options));
   if (env.dailyDiscoveryProvider === 'deepseek') return getEvidenceReport(dailyRequest(targetDate,options),options);
   if (!options.refresh) {
-    const cached = readCachedReport(targetDate);
+    const cached = readCachedReport(targetDate, options.preferences);
     if (cached) {
       console.log(`使用缓存日报：${targetDate}`);
       return cached;
     }
   }
 
-  return withSingleFlight(inFlightReports, `daily:${targetDate}:${reportCacheProfile}:${contentWritesAllowed()?'persist':'preview'}`, async () => {
+  return withSingleFlight(inFlightReports, `daily:${targetDate}:${reportCacheProfile}:${preferenceFingerprint(options.preferences)}:${contentWritesAllowed()?'persist':'preview'}`, async () => {
     if (!options.refresh) {
-      const cached = readCachedReport(targetDate);
+      const cached = readCachedReport(targetDate, options.preferences);
       if (cached) return cached;
     }
     const report = normalizeReportForFeishu(
       await withTaskBudget({ kind: 'daily', date: targetDate }, dailyLimits.totalTimeoutMs, () => reportGenerationLimiter.run(() => generateConsumerReport(targetDate, options), { signal: taskSignal() })),
       targetDate,
     );
-    writeCachedReport(targetDate, report);
+    writeCachedReport(targetDate, report, options.preferences);
     return report;
   });
 }
@@ -1642,25 +1643,29 @@ async function getSelfMediaReport(targetDate, options = {}) {
   });
 }
 
-function readCachedReport(targetDate) {
-  const file = reportCachePath(targetDate);
+function readCachedReport(targetDate, preferences) {
+  const file = reportCachePath(targetDate, preferences);
   if (!fs.existsSync(file)) return '';
   const report = fs.readFileSync(file, 'utf8').trim();
   assertConsumerReportQuality(report, targetDate);
   return report;
 }
 
-function writeCachedReport(targetDate, report) {
+function writeCachedReport(targetDate, report, preferences) {
   if(!contentWritesAllowed())return;
   report = prepareReportForDelivery(report);
   fs.mkdirSync(reportCacheDir, { recursive: true });
-  const file = reportCachePath(targetDate);
+  const file = reportCachePath(targetDate, preferences);
   fs.writeFileSync(`${file}.${process.pid}.tmp`, `${report.trim()}\n`, { mode: 0o600 });
   fs.renameSync(`${file}.${process.pid}.tmp`, file);
 }
 
-function reportCachePath(targetDate) {
-  return path.join(reportCacheDir, `${targetDate}.${reportCacheProfile}.txt`);
+function preferenceSuffix(preferences) {
+  const key = preferenceFingerprint(preferences);
+  return key === preferenceFingerprint() ? '' : '.' + key;
+}
+function reportCachePath(targetDate, preferences) {
+  return path.join(reportCacheDir, `${targetDate}.${reportCacheProfile}${preferenceSuffix(preferences)}.txt`);
 }
 
 function readCachedSelfMediaReport(targetDate) {
@@ -2047,7 +2052,7 @@ if (process.argv[2] === '--preview-range') {
 }
 if (process.argv[2] === '--status') {
   const jobs = Object.entries(deliveryLedger.load().jobs).map(([id, value]) => ({ kind: id.split(':')[0], date: id.split(':')[1], ...value }));
-  console.log(JSON.stringify({ selfMediaEnabled: env.selfMediaEnabled, selfMediaScheduled: !!getSelfMediaRecipient(), dailyScheduled: !!env.dailyChatId, dailyCutoffHour: 12, dailyCatchupDays: 0, dailyDiscoveryProvider: env.dailyDiscoveryProvider, dailyDiscoveryModel: discoveryModel, dailyTotalTimeoutMs: dailyLimits.totalTimeoutMs, dailyPreGenerateMinutes: dailyLimits.leadMinutes, dailyDiscoveryFallback: env.dailyDiscoveryProvider === 'codex' && env.searchProvider === 'tavily' && env.searchApiKey ? 'tavily' : null, discoveryTimeoutMs, generationProvider: env.generationProvider, dailyModel: env.generationProvider === 'codex' ? env.dailyCodexModel : env.llmModel, otherModel: env.generationProvider === 'codex' ? env.codexModel : env.llmModel, primaryTimeoutMs, generationBudgetMs, importedHistoryCount: jobs.filter(j => j.imported).length, jobs: jobs.filter(j => !j.imported || j.date >= shiftDate(getCurrentBeijingDateString(), -3)).map(({kind,date,status,attempts,nextAttemptAt,deliveredAt,imported}) => ({kind,date,status,attempts,nextAttemptAt,deliveredAt,imported})) }, null, 2));
+  console.log(JSON.stringify({ selfMediaEnabled: env.selfMediaEnabled, selfMediaScheduled: !!getSelfMediaRecipient(), dailyScheduled: !!schedule.time, dailyTime: schedule.time, dailyScheduleIssue: schedule.issue, nextScheduledAtBeijing: schedule.next, dailyCutoffHour: 12, dailyCatchupDays: 0, dailyDiscoveryProvider: env.dailyDiscoveryProvider, dailyDiscoveryModel: discoveryModel, dailyTotalTimeoutMs: dailyLimits.totalTimeoutMs, dailyPreGenerateMinutes: dailyLimits.leadMinutes, dailyDiscoveryFallback: env.dailyDiscoveryProvider === 'codex' && env.searchProvider === 'tavily' && env.searchApiKey ? 'tavily' : null, discoveryTimeoutMs, generationProvider: env.generationProvider, dailyModel: env.generationProvider === 'codex' ? env.dailyCodexModel : env.llmModel, otherModel: env.generationProvider === 'codex' ? env.codexModel : env.llmModel, primaryTimeoutMs, generationBudgetMs, importedHistoryCount: jobs.filter(j => j.imported).length, jobs: jobs.filter(j => !j.imported || j.date >= shiftDate(getCurrentBeijingDateString(), -3)).map(({kind,date,status,attempts,nextAttemptAt,deliveredAt,imported}) => ({kind,date,status,attempts,nextAttemptAt,deliveredAt,imported})) }, null, 2));
   process.exit(0);
 }
 
@@ -2117,7 +2122,6 @@ logEvent('daily_editor_model', { provider: env.generationProvider, model: env.ge
 startRecoveryScheduler();
 const getHealthJobs=activeHealthJobs;
 startHealthServer({getJobs:getHealthJobs});
-startConsumerConsole({env,getDailyReport,runManagedReport,deliveryLedger,sendReportToRecipient});
 startExternalHeartbeat({getJobs:getHealthJobs});
 scheduleWeiboSnapshots();
 
@@ -2209,14 +2213,13 @@ function importLegacyDeliveries() {
     }
   }
 }
-async function runManagedReport(kind, date, {manual=false,requestId}={}) {
+async function runManagedReport(kind, date) {
   const recipient = managedRecipient(kind);
   if (!recipient) return 'disabled';
   const id = jobId(kind, date, recipient.type, recipient.id);
   const expiresAt = kind === 'daily' ? dailyDeliveryDeadline(date) : Date.parse(`${shiftDate(date, 1)}T00:00:00+08:00`);
-  deliveryLedger.ensure(id, { kind, date, expiresAt });
   const result = await processJob(deliveryLedger, id, {
-    manual, requestId,
+    initial: {kind,date,expiresAt},
     generate: () => kind === 'daily' ? getDailyReport(date,optionsForScope('chat:'+env.dailyChatId,{scheduled:true})) : getSelfMediaReport(date),
     send: (report, uuid) => sendReportToRecipient(recipient.type, recipient.id, report, date, uuid),
     onFailure: async (error, state) => {
@@ -2252,6 +2255,7 @@ function startRecoveryScheduler() {
         const expired = expireDailyJobs(deliveryLedger);
         if (expired) logEvent('daily_jobs_expired', { count: expired, reason: 'daily_noon_cutoff' });
       }
+      if (kind === 'daily' && !schedule.time) return;
       const hour = kind === 'daily' ? env.dailyReportHour : env.selfMediaReportHour;
       const minute = kind === 'daily' ? env.dailyReportMinute : env.selfMediaReportMinute;
       const now = Date.now();

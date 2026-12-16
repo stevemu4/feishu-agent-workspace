@@ -1,3 +1,4 @@
+import { describeCoverage } from '../util/coverage.js';
 import { getClient } from './client.js';
 import { config } from '../config.js';
 import { logger } from '../util/logger.js';
@@ -50,7 +51,7 @@ function notifyLine(notifyOpenIds) {
   return ats + '  **请审阅合同摘要。**';
 }
 
-export function buildSummaryCard({ title, items, notifyOpenIds, truncated = false }) {
+export function buildSummaryCard({ title, items, notifyOpenIds, truncated = false, coverage, unparsed = false }) {
   const elements = [
     {
       tag: 'div',
@@ -65,7 +66,7 @@ export function buildSummaryCard({ title, items, notifyOpenIds, truncated = fals
           tag: 'column',
           width: 'weighted',
           weight: 1,
-          elements: [{ tag: 'div', text: larkMd('✅ **状态**\n已完成') }]
+          elements: [{ tag: 'div', text: larkMd('**状态**\n' + (unparsed ? '未解析' : truncated ? '仅部分审阅' : '摘要已生成')) }]
         },
         {
           tag: 'column',
@@ -89,6 +90,9 @@ export function buildSummaryCard({ title, items, notifyOpenIds, truncated = fals
     );
   }
 
+  if (coverage) {
+    elements.push({ tag:'div', text:larkMd(describeCoverage(coverage)+'\n引文仅校验文字位置，结论请人工复核。') });
+  }
   items.forEach((item, index) => {
     elements.push({
       tag: 'div',

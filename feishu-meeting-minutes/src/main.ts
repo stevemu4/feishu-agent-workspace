@@ -1,9 +1,9 @@
-import { startMeetingConsole } from './console/adapter.mjs';
 import type {Source,Member} from './types.ts';
 import type {ExtractOptions} from './extract.ts';
 import { writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, missingConfig } from './config.ts';
+import { pausedInboxCount } from './delivery.ts';
 import { Store, acquireLock } from './store.ts';
 import { createClient, FeishuGateway, lark, sdkLogger, safeLog } from './feishu.ts';
 import { parseEvent } from './links.ts';
@@ -54,7 +54,6 @@ async function main() {
       safeLog(event);
     },
   });
-  startMeetingConsole({c,store,gateway,engine,generate});
   health.deliveryMode = c.privateReplyOnly ? 'private' : 'group';
   health.messageFormat = c.messageFormat;
   const ws = new lark.WSClient({
@@ -83,7 +82,8 @@ async function main() {
     const state = ws.getConnectionStatus().state;
     health.ws = state;
     health.checkedAt = new Date().toISOString();
-    health.counts = Object.values(store.state.jobs).reduce(
+    health.pausedInbox = pausedInboxCount(store.state, c.privateReplyOnly);
+    health.counts = Object.values(store.state.jobs).filter(j => !!j.privateReply === c.privateReplyOnly).reduce(
       (out, j) => ((out[j.status] = (out[j.status] || 0) + 1), out),
       {} as Record<string, number>,
     );

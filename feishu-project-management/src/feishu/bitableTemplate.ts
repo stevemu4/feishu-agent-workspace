@@ -1,3 +1,4 @@
+import { feishuConfig } from "./config.ts";
 import { toDateOnly } from "../core/dates.ts";
 import type { ProjectRecord, TemplateMilestone } from "../core/types.ts";
 import { getFeishuClient } from "./client.ts";
@@ -76,30 +77,62 @@ export async function copyBitableTemplate(source: string, projectName: string, c
   };
 }
 
-export async function openBitableEditPermission(appToken: string, chatId?: string): Promise<{ ok: boolean; warning?: string }> {
-  try {
-    const client = getFeishuClient() as any;
-    const response = await client.drive.v1.permissionPublic.patch({
-      path: { token: appToken },
-      params: { type: "bitable" },
-      data: {
-        external_access: true,
-        security_entity: "anyone_can_edit",
-        comment_entity: "anyone_can_edit",
-        share_entity: "anyone",
-        link_share_entity: "anyone_editable",
-        invite_external: true
+type Drive = ReturnType<typeof getFeishuClient>["drive"]["v1"];
+type SharingAccess = {
+  permissionPublic: Pick<Drive["permissionPublic"], "get">;
+  permissionMember: Pick<Drive["permissionMember"], "create" | "list">;
+};
+
+export async function openBitableEditPermission(
+  appToken: string, chatId?: string, drive: SharingAccess = getFeishuClient().drive.v1
+): Promise<{ ok: boolean; warning?: string }> {
+  if (!chatId?.trim()) return { ok: false, warning: "缺少目标群，未申请授权。" };
+  const path = { token: appToken };
+  const params = { type: "bitable" } as const;
+  const verifySharing = async () => {
+    const response = await drive.permissionPublic.get({ path, params });
+    const policy = response.data?.permission_public;
+    return response.code === 0 && policy?.link_share_entity === "closed" &&
+      policy.external_access === false && policy.invite_external === false;
+  };
+  const readCollaborators = async () => {
+    const response = await drive.permissionMember.list({ path, params });
+    const members = response.data?.items;
+    if (response.code !== 0 || !Array.isArray(members)) throw new Error("协作者列表不可核验");
+    let groupGranted = false;
+    for (const member of members) {
+      if (member.external_label) throw new Error("副本有外部协作者");
+      if (member.member_type === "openchat" && member.member_id === chatId && member.perm === "edit") {
+        groupGranted = true;
+        continue;
       }
+      if (member.member_id && (
+        (member.member_type === "appid" && member.member_id === feishuConfig.appId) ||
+        (member.member_type === "openid" && member.member_id === feishuConfig.appOpenId)
+      )) continue;
+      throw new Error("副本有未核对的协作者");
+    }
+    return groupGranted;
+  };
+  let stage = "复制后的共享范围无法核验，未申请群授权。";
+  try {
+    if (!await verifySharing()) return { ok: false, warning: "新表可能继承链接或外部共享，未申请群授权。请核对副本权限。" };
+    stage = "未能确认副本协作者仅有当前应用或目标群，请核对副本权限。未申请新授权。";
+    if (await readCollaborators()) {
+      if (await verifySharing()) return { ok: true };
+      return { ok: false, warning: "共享策略已变化，请核对副本权限。" };
+    }
+    stage = "群授权结果不明，请核对新表协作者。";
+    const grant = await drive.permissionMember.create({
+      path, params: { ...params, need_notification: false },
+      data: { member_type: "openchat", member_id: chatId, perm: "edit", type: "chat" }
     });
-    assertFeishuOk(response, "开放项目表编辑权限");
-    if (chatId) await grantChatEditPermission(appToken, chatId);
+    if (grant.code !== 0) return { ok: false, warning: "当前群编辑授权未获确认，请核对新表协作者。" };
+    stage = "群授权请求已受理，未能核实实际权限，请核对新表协作者和外部共享。";
+    if (!await readCollaborators() || !await verifySharing()) return { ok: false, warning: stage };
     return { ok: true };
-  } catch (error) {
-    const data = (error as any)?.response?.data;
-    return {
-      ok: false,
-      warning: data?.msg || (error as Error).message
-    };
+  } catch {
+    return { ok: false, warning: stage };
   }
 }
 
@@ -138,28 +171,10 @@ async function renameCopiedViews(appToken: string, tableId: string, projectName:
   }
 }
 
-async function grantChatEditPermission(appToken: string, chatId: string): Promise<void> {
-  const client = getFeishuClient() as any;
-  const response = await client.drive.v1.permissionMember.create({
-    path: { token: appToken },
-    params: {
-      type: "bitable",
-      need_notification: false
-    },
-    data: {
-      member_type: "openchat",
-      member_id: chatId,
-      perm: "edit",
-      type: "chat"
-    }
-  });
-  assertFeishuOk(response, "给当前群开放项目表编辑权限");
-}
-
 export async function readMilestonesFromBitableTemplate(
   source: string,
   _fallbackOwnerId: string
-): Promise<{ template: BitableTemplateInfo; tableName?: string; milestones: TemplateMilestone[] }> {
+): Promise<{ template: BitableTemplateInfo; tableName?: string; tableId: string; milestones: TemplateMilestone[] }> {
   const template = await resolveBitableTemplate(source);
   const table = await pickTimelineTable(template.appToken);
   if (!table.table_id) throw new Error("模板 Base 里没有可读取的数据表");
@@ -173,7 +188,7 @@ export async function readMilestonesFromBitableTemplate(
     throw new Error(`数据表「${table.name || table.table_id}」里没有识别到里程碑记录`);
   }
 
-  return { template, tableName: table.name, milestones };
+  return { template, tableId: table.table_id, tableName: table.name, milestones };
 }
 
 export async function updateCopiedProjectDates(appToken: string, project: ProjectRecord): Promise<number> {
@@ -219,17 +234,20 @@ async function pickTimelineTable(appToken: string): Promise<BitableTable> {
   const tables = response.data?.items || [];
   if (!tables.length) throw new Error("模板 Base 里没有数据表");
 
-  let best = tables[0];
+  if (response.data?.has_more) throw new Error("表清单不完整，请人工核对。");
+  let best: BitableTable | undefined;
   let bestScore = -1;
   for (const table of tables) {
     if (!table.table_id) continue;
     const fields = await listFieldNames(appToken, table.table_id);
     const score = scoreTimelineFields(fields);
+    if (score === bestScore) best = undefined;
     if (score > bestScore) {
       best = table;
       bestScore = score;
     }
   }
+  if (!best) throw new Error("进度表不唯一，请人工核对。");
   return best;
 }
 
@@ -256,6 +274,7 @@ async function listFieldNames(appToken: string, tableId: string): Promise<string
     params: { page_size: 100 }
   });
   assertFeishuOk(response, "读取模板字段");
+  if (response.data?.has_more) throw new Error("字段清单不完整，请人工核对。");
   return (response.data?.items || []).map((field: any) => String(field.field_name || ""));
 }
 

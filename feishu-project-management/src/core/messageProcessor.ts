@@ -1,3 +1,5 @@
+import { bindingKey } from "./confirmation.ts";
+import { acceptsGroupMessage } from "./groupCollaboration.ts";
 import type { ChatMessage, ExtractionResult, GroupNotifier, MessageContext, ProjectRecord, TableStore } from "./types.ts";
 import { extractProgressUpdate } from "./extractor.ts";
 
@@ -29,14 +31,16 @@ export class MessageProcessor {
       return { handled: false, reason: "chat_not_mapped" };
     }
 
+    if (!acceptsGroupMessage(project, message.sentAt)) return { handled: false, reason: "stale_message" };
+    const expectedBinding = bindingKey(project);
     const extraction = await this.extractor(project, message, context);
-    return this.applyExtraction(message, extraction);
+    return this.applyExtraction(message, extraction, { expectedBinding });
   }
 
   async applyExtraction(
     message: ChatMessage,
     extraction: ExtractionResult,
-    options: { notifyStatusChange?: boolean } = {}
+    options: { notifyStatusChange?: boolean; expectedBinding?: string } = {}
   ) {
     const previous = this.projectUpdateQueues.get(message.chatId) || Promise.resolve();
     const task = previous
@@ -55,11 +59,15 @@ export class MessageProcessor {
   private async applyExtractionUnlocked(
     message: ChatMessage,
     extraction: ExtractionResult,
-    options: { notifyStatusChange?: boolean }
+    options: { notifyStatusChange?: boolean; expectedBinding?: string }
   ) {
     const project = await this.tableStore.getProjectByChatId(message.chatId);
     if (!project) {
       return { handled: false, reason: "chat_not_mapped", extraction };
+    }
+    if (!acceptsGroupMessage(project, message.sentAt) ||
+        (options.expectedBinding && options.expectedBinding !== bindingKey(project))) {
+      return { handled: false, reason: "binding_changed", extraction };
     }
     if (!extraction.relevant || !extraction.milestoneId) {
       return { handled: false, reason: extraction.reason, extraction };
@@ -81,8 +89,6 @@ export class MessageProcessor {
     const previousStatus = milestone.status;
     if (extraction.ownerId) {
       milestone.ownerId = extraction.ownerId;
-    } else if (isUnknownOwner(milestone.ownerId) && message.senderId && extraction.confidence === "high") {
-      milestone.ownerId = message.senderId;
     }
     if (extraction.status) milestone.status = extraction.status;
     if (extraction.plannedFinishAt) milestone.plannedFinishAt = extraction.plannedFinishAt;
@@ -114,10 +120,6 @@ function appendNote(previous: string | undefined, note: string): string {
   if (!previous) return note;
   if (previous.includes(note)) return previous;
   return `${previous}\n${note}`;
-}
-
-function isUnknownOwner(ownerId: string): boolean {
-  return !ownerId || ownerId === "unknown_owner";
 }
 
 function updateActualDates(

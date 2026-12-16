@@ -1,18 +1,19 @@
-import { onceDelivery } from '../console/adapter-kit.mjs';
 import { readFileSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { safeError } from "../core/safeLog.ts";
-import { isDailySummaryDue, localDateKey, toExtractionResult, type DailySummarizer } from "../core/dailySummary.ts";
+import { isDailySummaryDue, localDateKey, type DailySummarizer } from "../core/dailySummary.ts";
 import { withProjectMutation } from "../core/projectMutationQueue.ts";
 import { acceptsGroupMessage, isCollaborationGroup, isGroupMonitoringEnabled } from "../core/groupCollaboration.ts";
 import { MessageProcessor } from "../core/messageProcessor.ts";
-import { partitionDailyConfirmations, type ConfirmationCandidate } from "../core/confirmation.ts";
-import type { ChatMessage, GroupNotifier, MessageArchive, ProjectRecord, TableStore } from "../core/types.ts";
+import { inferOwner } from "../core/extractor.ts";
+import { bindingKey, normalizeConfirmationPatch, partitionDailyConfirmations, type ConfirmationCandidate } from "../core/confirmation.ts";
+import type { DailySummaryRun, ChatMessage, GroupNotifier, MessageArchive, ProjectRecord, TableStore } from "../core/types.ts";
 
 interface DailySummaryRunnerConfig {
   timeZone: string;
   targetMinutes: number;
   retentionDays: number;
+  maxConcurrent?: number;
   maxAttemptsPerDay?: number;
   retryBaseMs?: number;
   stateFile?: string;
@@ -22,7 +23,7 @@ interface RetryState {
   reason?: "bot_outside_chat" | "retry_exhausted";
   count: number;
   nextAt: number;
-  delivery?: { text: string; kind: "report" | "empty"; startedAt: number; messageCount: number; updates: number };
+  delivery?: Pick<DailySummaryRun, "proposedCount" | "confirmationCount" | "tableState" | "analyzedIds" | "pendingIds"> & { binding?: string; text: string; kind: "report" | "empty"; startedAt: number; messageCount: number; updates: number };
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -48,14 +49,28 @@ interface DailySummaryRunnerDependencies {
   archive: MessageArchive;
   summarizer: DailySummarizer;
   notifier: GroupNotifier;
-  processor: MessageProcessor;
+  // Legacy integrations may still pass these dependencies. Only ConfirmationCenter writes.
+  processor?: MessageProcessor;
   refreshMessages?(project: ProjectRecord, dateKey: string, now: Date): Promise<void>;
   listMembers(chatId: string): Promise<Array<{ id: string; name: string }>>;
-  syncProject(project: ProjectRecord): Promise<unknown>;
+  syncProject?(project: ProjectRecord): Promise<void | { updated: number; skippedReason?: string }>;
   collectConfirmations?(project: ProjectRecord, candidates: ConfirmationCandidate[], messages: ChatMessage[], members: Array<{id:string;name:string}>): Promise<number>;
 }
 
 export class DailySummaryRunner {
+  private active = 0;
+  private readonly waiting: Array<() => void> = [];
+  private async acquire() {
+    const queuedAt = performance.now();
+    if (this.active < (this.config.maxConcurrent ?? 4)) this.active++;
+    else await new Promise<void>(resolve => this.waiting.push(resolve));
+    return Math.round(performance.now() - queuedAt);
+  }
+  private release() {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.active--;
+  }
   private readonly runningProjects = new Set<string>();
   // A persistently failing project (bot removed, table permission lost, bad
   // model output) used to be retried every tick until midnight, calling the
@@ -65,6 +80,9 @@ export class DailySummaryRunner {
   private readonly dependencies: DailySummaryRunnerDependencies;
 
   constructor(config: DailySummaryRunnerConfig, dependencies: DailySummaryRunnerDependencies) {
+    if (!Number.isSafeInteger(config.maxConcurrent ?? 4) || (config.maxConcurrent ?? 4) < 1) {
+      throw new Error("日报并发上限必须为正整数");
+    }
     this.config = config;
     this.dependencies = dependencies;
     if (config.stateFile) {
@@ -111,7 +129,7 @@ export class DailySummaryRunner {
     }
     const key = `${project.id}:${dateKey}`;
     const state = this.failures.get(key) || { count: 0, nextAt: 0 };
-    state.delivery ||= delivery;
+    state.delivery ||= { ...delivery, binding: bindingKey(project) };
     this.failures.set(key, state);
     this.persist();
     if (clock().getTime() - state.delivery.startedAt >= MAX_RUN_AGE_MS) return { projectId: project.id, status: "delivery_needs_review" };
@@ -121,7 +139,10 @@ export class DailySummaryRunner {
     const completedAt = clock().toISOString();
     await this.dependencies.archive.markDailySummaryRun({ chatId: project.chatId, dateKey, completedAt,
       coveredThrough: new Date(state.delivery.startedAt).toISOString(),
-      messageCount: state.delivery.messageCount, appliedUpdateCount: state.delivery.updates });
+      analyzedIds: state.delivery.analyzedIds, pendingIds: state.delivery.pendingIds,
+      messageCount: state.delivery.messageCount, tableState: state.delivery.tableState,
+      proposedCount: state.delivery.proposedCount, confirmationCount: state.delivery.confirmationCount,
+      appliedUpdateCount: state.delivery.updates });
     console.log(JSON.stringify({ status: "daily_summary_delivered", projectId: project.id, dateKey, startedAt: now.toISOString(), completedAt }));
     const result = { projectId: project.id, status: "completed", updates: state.delivery.updates };
     this.failures.delete(key); this.persist();
@@ -150,13 +171,15 @@ export class DailySummaryRunner {
         return;
       }
       this.runningProjects.add(project.id);
+      const queueMs = await this.acquire();
       try {
-        results.push(await withProjectMutation(project.id, async () => {
-          const current=await this.dependencies.store.getProject(project.id);
-          if (!isGroupMonitoringEnabled(current) || current.chatId!==project.chatId) return {projectId:project.id,status:"binding_changed"};
-          assertCurrentRun(dateKey, now, this.config.timeZone, clock);
-          return this.runProject(current,dateKey,now,clock);
-        }));
+        const current = await withProjectMutation(project.id, () => this.dependencies.store.getProject(project.id));
+        assertCurrentRun(dateKey, now, this.config.timeZone, clock);
+        if (!isGroupMonitoringEnabled(current) || bindingKey(current)!==bindingKey(project)) {
+          results.push({ projectId: project.id, status: "binding_changed" });
+          return;
+        }
+        results.push(await this.runProject(current, dateKey, now, clock, queueMs));
       } catch (error) {
         if (error instanceof ExpiredDailyRun) {
           this.failures.set(failureKey, { ...this.failures.get(failureKey), count: maxAttempts, nextAt: clock().getTime() });
@@ -173,11 +196,12 @@ export class DailySummaryRunner {
         const count = (failure?.count || 0) + 1;
         const reason = /\bfeishuCode=230002\b/.test(safeError(error)) ? "bot_outside_chat" : "retry_exhausted";
         const base = this.config.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
-        this.failures.set(failureKey, { ...this.failures.get(failureKey), count, reason, nextAt: clock().getTime() + base * 2 ** (count - 1) });
+        this.failures.set(failureKey, { ...this.failures.get(failureKey), count, reason, nextAt: clock().getTime() + base * 2 ** (count - 1) + Math.floor(Math.random() * base * 0.04) });
         this.persist();
         results.push({ projectId: project.id, status: "failed" });
       } finally {
         this.runningProjects.delete(project.id);
+        this.release();
       }
     }));
     this.persist();
@@ -186,45 +210,56 @@ export class DailySummaryRunner {
     return results;
   }
 
-  async runManual(projectId: string, options: {preview: boolean; requestId: string}): Promise<{projectId: string; status: string; text?: string}> {
-    if(this.runningProjects.has(projectId)) throw new Error('项目正在处理');
-    this.runningProjects.add(projectId);
-    try { return await withProjectMutation(projectId,async()=>{
-      const project=await this.dependencies.store.getProject(projectId);
-      if(!isGroupMonitoringEnabled(project)) throw new Error('项目已停用');
-      const now=new Date();return this.runProject(project,localDateKey(now,this.config.timeZone),now,()=>new Date(),options);
-    }); } finally {this.runningProjects.delete(projectId);}
-  }
-  private async runProject(project: ProjectRecord, dateKey: string, now: Date, clock: () => Date, manual?: {preview: boolean;requestId: string}) {
-    const finish = async (delivery: NonNullable<RetryState["delivery"]>) => {
-      if(!manual) return this.deliver(project,dateKey,now,delivery,clock);
-      await onceDelivery((this.config.stateFile || 'data/daily-summary-retries.json')+'.console-deliveries.json',manual.requestId,{projectId:project.id,text:delivery.text},async uuid=>{
-        await this.dependencies.notifier.sendGroupMessage(project.chatId,delivery.text,[],{uuid});return uuid;
-      });
-      return {projectId:project.id,status:'completed_manual',text:delivery.text};
-    };
+  private async runProject(project: ProjectRecord, dateKey: string, now: Date, clock: () => Date, queueMs: number) {
+    const finish = (delivery: NonNullable<RetryState["delivery"]>) =>
+      this.deliver(project,dateKey,now,delivery,clock);
 
     const checkCurrent = () => assertCurrentRun(dateKey, now, this.config.timeZone, clock);
+    // Slow inference runs unlocked. Revalidate under group -> project locks before every commit.
+    const commit = <T>(action: () => Promise<T>) =>
+      withProjectMutation(`group:${project.chatId}`, () => withProjectMutation(project.id, async () => {
+        const latest = await this.dependencies.store.getProject(project.id);
+        checkCurrent();
+        if (!isGroupMonitoringEnabled(latest) || bindingKey(latest)!==bindingKey(project)) {
+          return { projectId:project.id, status:"binding_changed" };
+        }
+        return action();
+      }));
     const previousRun = await this.dependencies.archive.getDailySummaryRun(project.chatId, dateKey);
-    if (!manual && previousRun) return { projectId: project.id, status: "already_completed" };
+    if (previousRun) return { projectId: project.id, status: "already_completed" };
 
-    const delivery = manual ? undefined : this.failures.get(`${project.id}:${dateKey}`)?.delivery;
+    const delivery = this.failures.get(`${project.id}:${dateKey}`)?.delivery;
     checkCurrent();
     if (delivery && project.collaboration && delivery.startedAt < Date.parse(project.collaboration.enabledAt)) {
       // Preserve uncertain delivery evidence, but never replay a pre-disable summary after re-enabling.
       return { projectId: project.id, status: "delivery_needs_review" };
     }
-    if (delivery) return this.deliver(project, dateKey, now, delivery, clock);
-    if(!manual?.preview) await this.dependencies.refreshMessages?.(project, dateKey, now);
+    if (delivery?.kind==="report" && delivery.binding!==bindingKey(project)) {
+      return { projectId:project.id, status:"delivery_needs_review" };
+    }
+    if (delivery) return commit(() => this.deliver(project, dateKey, now, delivery, clock));
+    await this.dependencies.refreshMessages?.(project, dateKey, now);
     checkCurrent();
     const latestRun = await this.dependencies.archive.getLatestDailySummaryRun(project.chatId);
     const archived = latestRun && latestRun.dateKey !== dateKey
       ? await this.dependencies.archive.listAfter(project.chatId, latestRun.coveredThrough ?? latestRun.completedAt, now.toISOString())
       : await this.dependencies.archive.listByLocalDate(project.chatId, dateKey, this.config.timeZone);
-    const messages = archived.filter(message => message.chatId === project.chatId && acceptsGroupMessage(project, message.sentAt));
+    // Keep the paid-call budget at one batch per run. Carry the exact unprocessed
+    // IDs independently of timestamps, including messages sent in the same second.
+    const outstanding = latestRun?.pendingIds ?? [];
+    const carried = outstanding.length
+      ? await this.dependencies.archive.listByIds?.(project.chatId, outstanding) : [];
+    if (!carried || carried.length !== outstanding.length) throw new Error("无法核验上一批未分析的消息");
+    const queue = [...new Map([...carried, ...archived]
+      .filter(message => message.chatId === project.chatId && acceptsGroupMessage(project, message.sentAt))
+      .map(message => [message.id, message])).values()]
+      .sort((a,b) => Date.parse(a.sentAt) - Date.parse(b.sentAt));
+    const limit = this.dependencies.summarizer.maxMessages ?? 300;
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("日报消息批次上限必须为正整数");
+    const messages = queue.slice(0, limit);
+    const coverage = { analyzedIds: messages.map(m => m.id), pendingIds: queue.slice(limit).map(m => m.id) };
     if (!messages.length) {
-      if(manual) return {projectId:project.id,status:'skipped_empty',text:'今日没有可汇总的群消息，未发送、未写表。'};
-      return this.skipEmpty(project, dateKey, now, now.toISOString(), clock);
+      return commit(() => this.skipEmpty(project, dateKey, now, now.toISOString(), clock));
     }
 
     const members = await this.dependencies.listMembers(project.chatId).catch((error) => {
@@ -232,53 +267,66 @@ export class DailySummaryRunner {
       return [];
     });
     checkCurrent();
-    const result = await this.dependencies.summarizer.summarize({ project, messages, dateKey, members });
+    const started = performance.now();
+    const result = await this.dependencies.summarizer.summarize({ project, messages, dateKey, members })
+      .finally(() => console.log(JSON.stringify({
+        status: "daily_summary_model_timing", projectId: project.id,
+        activeProjects: this.active, queuedProjects: this.waiting.length, queueMs,
+        modelMs: Math.round(performance.now() - started), pendingMessages: coverage.pendingIds.length
+      })));
     checkCurrent();
-    if(manual?.preview) return {projectId:project.id,status:'preview',text:normalizeDailySummaryForCard(result.summary)+'\n\n仅预览：未发送、未写入项目表或待确认中心。'};
-    // Hard boundary: malformed model output cannot enter table writes or confirmations.
-    if (isCollaborationGroup(project)) {
+    const body = coverage.pendingIds.length
+      ? `**覆盖不完整** · 已分析 ${messages.length}/${queue.length} 条，剩余 ${coverage.pendingIds.length} 条未分析。下次定时汇总优先处理。\n\n${result.summary}`
+      : result.summary;
+    return commit(async () => {
+      // Hard boundary: malformed model output cannot enter table writes or confirmations.
+      if (isCollaborationGroup(project)) {
+        return finish({
+          text: formatDailySummary(project, dateKey, body, messages.length, 0),
+          ...coverage, kind: "report", startedAt: now.getTime(), messageCount: messages.length, updates: 0, tableState: "not_applicable"
+        });
+      }
+      const partition = partitionDailyConfirmations(result);
+      const messageById = new Map(messages.map(message => [message.id, message]));
+      const pending: ConfirmationCandidate[] = [...partition.pending, ...partition.automatic.map(update => {
+        const proposed = normalizeConfirmationPatch(update);
+        const source = messageById.get(update.sourceMessageId);
+        const node = project.milestones.find(m => m.id === update.milestoneId);
+        if (source && node && !node.actualStartAt && ["进行中","已完成"].includes(update.status || "")) {
+          proposed.startDate = localDateKey(source.sentAt, this.config.timeZone);
+        }
+        return { sourceMessageIds: [update.sourceMessageId], milestoneId: update.milestoneId,
+          proposed, reason: update.reason || "项目变化需要负责人确认" };
+      })].map(item => {
+        const proposed = { ...item.proposed };
+        if (proposed.ownerId) {
+          const owner = members.find(member => member.id === proposed.ownerId);
+          const explicit = owner && members.filter(m => m.name === owner.name).length === 1 &&
+            item.sourceMessageIds.some(id => {
+              const source = messageById.get(id);
+              return source && inferOwner(source.text, source.senderId, members)?.id === owner.id;
+            });
+          if (!explicit) delete proposed.ownerId;
+        }
+        return { ...item, proposed };
+      });
+      if (pending.length && !this.dependencies.collectConfirmations) throw new Error("待确认事项中心不可用，保留消息待重试。");
+      const collected = pending.length
+        ? await this.dependencies.collectConfirmations!(project, pending, messages, members) : 0;
+      checkCurrent();
+      const latest = await this.dependencies.store.getProject(project.id);
+      checkCurrent();
+      if (!isGroupMonitoringEnabled(latest) || bindingKey(latest) !== bindingKey(project)) {
+        return { projectId: project.id, status: "binding_changed" };
+      }
+      const proposedCount = pending.filter(item => Object.keys(item.proposed).length).length;
+      const tableState = !project.external?.bitableAppToken ? "unbound" : proposedCount ? "pending_confirmation" : "unchanged";
+      const line = pending.length ? `\n\n待确认事项中心：本次识别 ${pending.length} 项，新增 ${collected} 项。发送 /待确认 查看并处理。` : "";
       return finish({
-        text: formatDailySummary(project, dateKey, result.summary, messages.length, 0),
-        kind: "report", startedAt: now.getTime(), messageCount: messages.length, updates: 0
+        text: formatDailySummary(project, dateKey, body + line, messages.length, proposedCount),
+        ...coverage, kind: "report", startedAt: now.getTime(), messageCount: messages.length, updates: 0,
+        proposedCount, confirmationCount: collected, tableState
       });
-    }
-    const partition = partitionDailyConfirmations(result);
-    const collected = partition.pending.length && this.dependencies.collectConfirmations
-      ? await this.dependencies.collectConfirmations(project, partition.pending, messages, members) : 0;
-    checkCurrent();
-    const messageById = new Map(messages.map((message) => [message.id, message]));
-    let appliedUpdateCount = 0;
-
-    const highConfidenceUpdates = partition.automatic
-      .filter((update) => update.confidence === "high")
-      .sort((left, right) => {
-        const leftTime = messageById.get(left.sourceMessageId)?.sentAt || "";
-        const rightTime = messageById.get(right.sourceMessageId)?.sentAt || "";
-        return leftTime.localeCompare(rightTime);
-      });
-    for (const update of highConfidenceUpdates) {
-      checkCurrent();
-      const sourceMessage = messageById.get(update.sourceMessageId);
-      if (!sourceMessage) continue;
-      const applied = await this.dependencies.processor.applyExtraction(
-        sourceMessage,
-        toExtractionResult(update),
-        { notifyStatusChange: false }
-      );
-      // Local evidence can already be committed when a previous Bitable write
-      // failed. It still needs remote synchronization before completing the run.
-      if (applied.handled || applied.reason === "duplicate_message") appliedUpdateCount += 1;
-    }
-
-    if (appliedUpdateCount > 0) {
-      const updatedProject = await this.dependencies.store.getProject(project.id);
-      checkCurrent();
-      if (updatedProject) await this.dependencies.syncProject(updatedProject);
-    }
-
-    return finish({
-      text: formatDailySummary(project, dateKey, result.summary + (partition.pending.length && this.dependencies.collectConfirmations ? `\n\n待确认事项中心：新增 ${collected} 项，发送 /待确认 查看并处理。` : ""), messages.length, appliedUpdateCount),
-      kind: "report", startedAt: now.getTime(), messageCount: messages.length, updates: appliedUpdateCount
     });
   }
 }
@@ -293,9 +341,7 @@ function formatDailySummary(
   const body = normalizeDailySummaryForCard(summary);
   const tableLine = isCollaborationGroup(project)
     ? "仅群协作：独立总结本群讨论、决定、待办和风险，不读取或修改项目表。"
-    : updateCount > 0
-    ? `项目表：已依据原始群消息复核 ${updateCount} 项；只写执行负责人、开始日期和理论日期。`
-    : "项目表：执行负责人、开始日期和理论日期今日没有达到自动写入条件的新变化；不确定内容仅列入待确认。";
+    : `项目表：${project.external?.bitableAppToken ? "" : "未绑定飞书表。"}拟改 ${updateCount} 项，本次未写表。人工确认后只写执行负责人、开始日期和理论日期。`;
   return `**${project.name}｜${dateKey} 群聊日报**\n\n${body}\n\n**处理结果**\n- 已复核 ${messageCount} 条群消息\n- ${tableLine}`;
 }
 

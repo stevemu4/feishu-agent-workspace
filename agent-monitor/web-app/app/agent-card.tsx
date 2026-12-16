@@ -15,7 +15,7 @@ const NOTES:Record<string,string>={
  consumer:'检查飞书连接、调度器和日报送达。暂停的自媒体任务不计入告警。',
  project:'检查连接、消息归档、汇总重试及送达。归档消息数不等于模型调用次数；进程在运行，也不代表所有提醒都已送达。',
  contract:'连接、队列与审阅记录分别采集。审阅生成不代表人工审核通过；队列完成也可能是说明或失败回执。',
- meeting:'检查连接、当前私聊任务和纪要送达。暂停的历史群发任务保留，不计入当前告警。旧记录没保存送达时间时显示「暂无记录」；模型用量从接入后开始统计。',
+ meeting:'检查连接、当前模式的任务和纪要送达。旧记录没保存送达时间时显示「暂无记录」；模型用量从接入后开始统计。',
 };
 
 function ProjectWarnings({agent,previous}:{agent:Agent;previous:boolean}){
@@ -51,8 +51,8 @@ function TaskWarnings({agent,previous}:{agent:Agent;previous:boolean}){
 export default function AgentCard({costTitle,href,meta,agent:a,status,currentAvailable,pageStale,history,historyNow=0,archive,range,usageBusy,usageError,variant='compact'}:{costTitle:string;href:string;meta:AgentMeta;agent?:Agent;status:string;currentAvailable:boolean;pageStale:boolean;history:Sample[];historyNow?:number;archive?:Archive;range?:{from?:string|null;to?:string};usageBusy?:boolean;usageError?:boolean;variant?:'compact'|'full'}){
  const stale=status==='stale';
  const recentAt=meta.id==='contract'?(a?.activity?.lastAt??a?.lastSuccessAt):a?.lastSuccessAt;
- const recentLabel=meta.id==='consumer'?'最近日报送达':meta.id==='project'?'最近汇总送达':meta.id==='meeting'?'最近纪要送达':a?.activity?.lastAt?'最近审阅生成':'最近队列完成';
- const recentNote=a?.lastSuccessDate?`对应 ${a.lastSuccessDate} 日报`:a?.activity?`共 ${count(a.activity.count)} ${a.activity.kind==='reviews'?'份审阅':a.activity.kind==='meetings'?'份私聊纪要':'条归档消息'}`:'';
+ const recentLabel=meta.id==='consumer'?'最近日报送达':meta.id==='project'?'最近汇总处理':meta.id==='meeting'?'最近纪要送达':a?.activity?.lastAt?'最近审阅生成':'最近队列完成';
+ const recentNote=a?.lastSuccessDate?`对应 ${a.lastSuccessDate} 日报`:a?.activity?`共 ${count(a.activity.count)} ${a.activity.kind==='reviews'?'份审阅':a.activity.kind==='meetings'?'份纪要':'条归档消息'}`:'';
  const feishu=stale?'已过期':!a?'—':a.connection==='connected'?'已连接':a.connection==='disconnected'?'已断开':'待验证';
  const feishuTone=stale||a?.connection==='disconnected'?'bad':a?.connection==='connected'?'ok':'';
  const proc=stale?'已过期':!a?'—':a.running?'运行中':'已停止';
@@ -94,7 +94,7 @@ export default function AgentCard({costTitle,href,meta,agent:a,status,currentAva
    <UsagePanel usage={u} kind={meta.id} stale={stale} archive={archive} range={range} loading={usageBusy} error={usageError}/>
    <section className="scope" aria-label="监测范围">
     <h4>监测范围</h4>
-    <p className="scopeLine">{meta.scope}</p>
+    <p className="scopeLine">{a?.id==='meeting'&&a.deliveryMode?(a.deliveryMode==='private'?'私聊回复':'群内回复') : a?.id==='consumer'&&a.dailyScheduleInvalid?'日报排程无效，请核对上午时段':a?.id==='consumer'&&a.dailyTime?'日报计划时间 '+a.dailyTime+'（北京时间）':meta.scope}</p>
     <p>{NOTES[meta.id]}</p>
     {a?.activity&&<p className="muted">最近一次记录 {time(a.activity.lastAt)}</p>}
    </section>

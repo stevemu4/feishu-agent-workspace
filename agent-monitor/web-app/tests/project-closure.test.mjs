@@ -20,3 +20,19 @@ test('only explicit closures archive project alerts, even after retry cleanup',t
  assert.equal(updateState(updateState(null,previous,now),packet,now).packet.agents[1].projectHistory[0].reason,'bot_outside_chat');
  packet.agents[1].projectHistory[0].by='private';assert.throws(()=>parsePacket(packet));
 });
+
+test('old unconfirmed deliveries are never also presented as running',()=>{
+ const now=Date.parse('2026-12-16T11:00:00Z');
+ const result=projectAlerts([['p:2026-12-16',{count:1,delivery:{startedAt:now-50*60000}}],['q:2026-12-16',{count:1}]],'/nonexistent-test',now);
+ assert.equal(result.pending,1);
+ assert.equal(result.attention,1);
+ assert.equal(result.projectAlerts[0].reason,'delivery_unconfirmed');
+});
+
+test('a known missing bot is actionable on first failure even during backoff',()=>{
+ const now=Date.parse('2026-12-16T11:00:00Z');
+ const result=projectAlerts([['p:2026-12-16',{count:1,nextAt:now+60000,reason:'bot_outside_chat'}]],'/nonexistent-test',now);
+ assert.equal(result.pending,0);
+ assert.equal(result.attention,1);
+ assert.equal(result.projectAlerts[0].reason,'bot_outside_chat');
+});

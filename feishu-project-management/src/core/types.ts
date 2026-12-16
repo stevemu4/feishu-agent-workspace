@@ -22,6 +22,7 @@ export interface MilestoneRecord extends TemplateMilestone {
   statusBeforeBlocked?: MilestoneStatus;
   recentUpdateSource?: string;
   recentUpdatedAt?: string;
+  reminderSkipReason?: string;
   reminderCount: number;
   lastReminderAt?: string;
 }
@@ -43,7 +44,10 @@ export interface ProjectRecord {
     // Organization only: never authorizes cross-group reads, reports or table writes.
     parentProjectId?: string;
   };
+  boundAt?: string;
   external?: {
+    tableId?: string;
+    rows?: Array<{name: string; recordId: string}>;
     bitableAppToken?: string;
     bitableUrl?: string;
   };
@@ -109,6 +113,8 @@ export interface ProjectCreateInput {
   groupName?: string;
   ownerId: string;
   startDate?: string;
+  external?: ProjectRecord["external"];
+  boundAt?: string;
 }
 
 export interface TableStore {
@@ -137,10 +143,16 @@ export interface DailySummaryRun {
   coveredThrough?: string;
   messageCount: number;
   appliedUpdateCount: number;
+  analyzedIds?: string[];
+  pendingIds?: string[];
+  confirmationCount?: number;
+  proposedCount?: number;
+  tableState?: "not_applicable" | "unchanged" | "pending_confirmation" | "unbound";
 }
 
 export interface MessageArchive {
   append(message: ChatMessage): Promise<void>;
+  listByIds?(chatId: string, ids: string[]): Promise<ChatMessage[]>;
   listByLocalDate(chatId: string, dateKey: string, timeZone: string): Promise<ChatMessage[]>;
   listAfter(chatId: string, afterExclusive: string, untilInclusive: string): Promise<ChatMessage[]>;
   getDailySummaryRun(chatId: string, dateKey: string): Promise<DailySummaryRun | undefined>;

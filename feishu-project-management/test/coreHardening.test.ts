@@ -162,3 +162,43 @@ function message(text: string, id = "m_1", sentAt = "2026-07-31T01:00:00.000Z"):
     sentAt
   };
 }
+
+test("date evidence cannot assign the messenger; duplicate names are ambiguous",async()=>{
+  const {store,project,processor}=await setup();
+  const result=await processor.applyExtraction(message("启动会改到8月5日"),{
+    relevant:true,milestoneId:"kickoff",plannedFinishAt:"2026-08-05",confidence:"high",reason:"只有日期"
+  });
+  assert.equal(result.handled,true);
+  assert.equal((await store.getProject(project.id))!.milestones[0].ownerId,"unknown_owner");
+  await processor.process({...message("启动会交给王宁","m2"),candidateUsers:[{name:"王宁",id:"a"},{name:"王宁",id:"b"}]});
+  assert.equal((await store.getProject(project.id))!.milestones[0].ownerId,"unknown_owner");
+  const explicit=message("启动会我来负责","m3");
+  await processor.process(explicit);
+  assert.equal((await store.getProject(project.id))!.milestones[0].ownerId,explicit.senderId);
+});
+
+test("a stale active snapshot cannot reopen a replaced file-backed project", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "project-rebind-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new FileTableStore(join(directory, "store.json"));
+  await store.saveTemplate("template", template);
+  const input = { templateId: "template", projectName: "旧项目", chatId: "chat", ownerId: "pm" };
+  const old = await store.createProjectFromTemplate(input);
+  const current = await store.createProjectFromTemplate({ ...input, projectName: "新项目" });
+  await assert.rejects(store.updateProject(old), /绑定已变化/);
+  assert.equal((await store.getProjectByChatId("chat"))?.id, current.id);
+  assert.equal((await store.getProject(old.id))?.active, false);
+});
+
+test("an extractor completing after replacement cannot update a like-named milestone", async () => {
+  const { store } = await setup();
+  const processor = new MessageProcessor(store, undefined, async project => {
+    await store.createProjectFromTemplate({
+      templateId: "template", projectName: "新项目", chatId: project.chatId, ownerId: "pm"
+    });
+    return { relevant: true, milestoneId: "kickoff", status: "已完成", reason: "完成", confidence: "high" };
+  });
+  const result = await processor.process(message("启动会已完成"));
+  assert.equal(result.handled, false);
+  assert.equal((await store.getProjectByChatId("chat_test"))?.milestones[0].status, "未开始");
+});

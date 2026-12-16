@@ -22,7 +22,7 @@ async function fixture(t: any,backend?: ConfirmationBackend) {
   const projects=new InMemoryTableStore();
   await projects.saveTemplate("t",[{id:"design",name:"设计稿",ownerId:"member",plannedFinishAt:"2026-09-10",dependencyIds:[]}]);
   const project=await projects.createProjectFromTemplate({templateId:"t",projectName:"测试项目",chatId:"chat",ownerId:"pm"});
-  project.external={bitableAppToken:"test_token"};await projects.updateProject(project);
+  project.external={bitableAppToken:"test_token",tableId:"t",rows:[{name:"设计稿",recordId:"r1"}]};await projects.updateProject(project);
   const path=join(dir,"confirmations.json"),storage=new FileConfirmationStore(path),calls: any[]=[];
   const center=new ConfirmationCenter({projects,storage,operators:new Set(["admin"]),members:async()=>[{id:"member",name:"张三"},{id:"second",name:"李四"}],backend:backend||{async apply(...args){calls.push(args);return {kind:"applied"};}}});
   const candidate={sourceMessageIds:[message.id],milestoneId:"design",reason:"延期尚未确定",proposed:{plannedFinishAt:"2026-09-12"}};
@@ -126,7 +126,7 @@ test("unassigned capture requires selecting a real node before any field write",
 test("Bitable confirmation updates one unique row and only whitelisted columns",async t=>{
   const f=await fixture(t);const writes:any[]=[];
   let rows:any[]=[{record_id:"r1",fields:{"节点名称":"设计稿","理论日期":Date.parse("2026-09-10T00:00:00+08:00"),"执行负责人":[{id:"member"}],"状态":"未开始"}},{record_id:"r2",fields:{"节点名称":"上市"}}];
-  const backend=new ConfirmationBitable({pickTable:async()=>({table_id:"t"}),fields:async()=>["节点名称","理论日期","执行负责人","开始日期"],rows:async()=>rows,update:async request=>{writes.push(request);return {code:0};}});
+  const backend=new ConfirmationBitable({pickTable:async()=>({table_id:"t"}),fields:async()=>["节点名称","理论日期","执行负责人","开始日期"],rows:async()=>rows,update:async request=>{writes.push(request);Object.assign(rows[0].fields,request.data.fields);return {code:0};}});
   assert.equal((await backend.apply(f.project,f.item,f.item.proposed)).kind,"applied");
   assert.equal(writes.length,1);assert.equal(writes[0].path.record_id,"r1");assert.deepEqual(Object.keys(writes[0].data.fields),["理论日期"]);
   assert.throws(()=>buildConfirmedFields({status:"已完成"} as any),/不允许/);
@@ -189,4 +189,62 @@ test("daily summary persists ambiguous issues before marking success and holds t
   assert.equal((await runner.runDue(() => now))[0].status,"retry_waiting");
   fail=false;assert.equal((await runner.runDue(() => new Date(now.getTime()+11*60_000)))[0].status,"completed");assert.equal(syncs,0);
   assert.match(sent[0],/待确认事项中心/);assert.equal((await f.projects.getProject(f.project.id))!.milestones[0].plannedFinishAt,"2026-09-10");
+});
+
+test("frozen row mappings stop replacement rows; partial retries only write missing fields and re-read",async t=>{
+  const f=await fixture(t);const writes:any[]=[];
+  let id="rX";
+  const backend=new ConfirmationBitable({
+    pickTable:async()=>({table_id:"t"}),fields:async()=>["节点名称","理论日期","执行负责人","开始日期"],
+    rows:async()=>[{record_id:id,fields:{"节点名称":"设计稿","理论日期":"2026-09-10","执行负责人":[{id:"newOwner"}]}}],
+    update:async request=>{writes.push(request);return {code:0};}
+  });
+  const patch={...f.item.proposed,ownerId:"newOwner"};
+  await assert.rejects(backend.apply(f.project,f.item,patch),/绑定已变化/);
+  assert.equal(writes.length,0);
+  id="r1";
+  await assert.rejects(backend.apply(f.project,f.item,patch),/回读不一致/);
+  assert.deepEqual(Object.keys(writes[0].data.fields),["理论日期"]);
+  delete f.project.external!.rows;
+  const legacy=await backend.apply(f.project,f.item,patch);
+  assert.equal(legacy.kind,"conflict");
+  assert.deepEqual(legacy.target,{tableId:"t",recordId:"r1"});
+  assert.equal(writes.length,1);
+});
+
+test("visible pending and deferred slices only point at real next pages",async t=>{
+  const f=await fixture(t);let text="",cards=0;
+  const controller=new ConfirmationController(f.center,{
+    async sendGroupMessage(_,content){text=content;},async sendCard(){return String(++cards);}
+  });
+  for (const deferred of [false,true]) for (const count of [0,1,3,4,6]) {
+    await f.storage.change(state=>{
+      state.items={};
+      for(let i=0;i<count;i++){
+        const id="Q"+String(i).padStart(12,"0");
+        state.items[id]={...f.item,id,status:deferred?"deferred":"pending"};
+      }
+    });
+    for(const page of [1,2,3]){
+      const prefix=deferred?"/待确认 暂缓列表 ":"/待确认 ";
+      cards=0;text="";
+      await controller.handleText({...message,text:prefix+page},false);
+      assert.equal(cards,Math.max(0,Math.min(3,count-(page-1)*3)));
+      assert.equal(text.includes("更多"),count>3*page);
+      if(count>3*page)assert.ok(text.includes(prefix+(page+1)));
+      if(!count)assert.match(text,/暂无事项/);
+      else if(count<=(page-1)*3)assert.match(text,/已到末页/);
+    }
+  }
+});
+
+test("manual capture and automatic collection both reject evidence before rebinding", async t => {
+  const { project, projects, center, candidate } = await fixture(t);
+  project.boundAt = "2026-09-06T04:00:00Z";
+  await projects.updateProject(project);
+  await assert.rejects(center.capture(scope, message), /绑定后/);
+  assert.equal(await center.collect(project, [candidate], [message]), 0);
+  assert.deepEqual(await center.list(scope), []);
+  const current = await center.capture(scope, { ...message, id: "fresh", sentAt: project.boundAt });
+  assert.deepEqual(current.sourceMessageIds, ["fresh"]);
 });

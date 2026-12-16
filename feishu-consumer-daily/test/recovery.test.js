@@ -146,13 +146,71 @@ test('task deadline cancels work and queued cancellation does not starve the nex
   assert.equal(await limiter.run(async () => 42), 42);
 });
 
-test('console manual run after noon shares scheduled issue lock and never duplicates sent issue', async t=>{
+test('manual run after noon shares scheduled issue lock and never duplicates sent issue', async t=>{
  const {ledger,id,advance}=fixture(t);advance(4*3600000);let sends=0,release;
  const waiting=new Promise(r=>release=r),handlers={manual:true,requestId:'console-request-0001',generate:async()=>{await waiting;return 'report';},send:async()=>{sends++;return 'receipt';}};
  const first=processJob(ledger,id,handlers);await new Promise(r=>setImmediate(r));assert.equal(await processJob(ledger,id,handlers),'busy');release();assert.equal(await first,'sent');
  assert.equal(await processJob(ledger,id,{...handlers,manual:false}),'already_sent');assert.equal(sends,1);
 });
-test('console manual override cannot revive a delivery requiring verification',async t=>{
+test('manual override cannot revive a delivery requiring verification',async t=>{
  const {ledger,id}=fixture(t);ledger.update(id,{status:'needs_review',sendingAt:ledger.now(),report:'frozen'});let sends=0;
  assert.equal(await processJob(ledger,id,{manual:true,requestId:'console-request-0002',generate:async()=>'',send:async()=>{sends++;return 'bad';}}),'needs_review');assert.equal(sends,0);
+});
+
+import { reconcileDailyJob } from '../src/job-ledger.js';
+import { markHealth, healthSnapshot } from '../src/health.js';
+
+test('11:58 missing receipt survives noon and restart, closes only on confirmed review', async t=>{
+  const {ledger,id,advance}=fixture(t);
+  advance(118*60000);
+  let sends=0;
+  const handlers={generate:async()=>'frozen',send:async()=>{sends++;throw Error('timeout')}};
+  assert.equal(await processJob(ledger,id,handlers),'delivery_uncertain');
+  assert.equal(healthSnapshot({jobs:[ledger.get(id)]}).jobsNeedingAttention,1);
+  advance(3*60000);
+  const reopened=new JobLedger(ledger.file,{now:ledger.now});
+  assert.equal(expireDailyJobs(reopened),1);
+  assert.equal(expireDailyJobs(reopened),0);
+  assert.equal(reopened.get(id).status,'needs_review');
+  assert.equal(reopened.get(id).autoRetryStoppedAt,ledger.now());
+  assert.equal(await processJob(reopened,id,handlers),'needs_review');
+  assert.equal(await processJob(reopened,id,{...handlers,manual:true}),'needs_review');
+  markHealth('scheduler');markHealth('ws');
+  const health=()=>healthSnapshot({jobs:[reopened.get(id)]});
+  assert.equal(health().ok,false);
+  const review=args=>reconcileDailyJob(reopened,id,{outcome:'received',requestId:'review-1',...args});
+  assert.throws(()=>review({}),/消息编号/);
+  assert.equal(health().jobsNeedingAttention,1);
+  review({messageId:'om_example'});
+  assert.equal(reopened.get(id).messageId,'om_example');
+  assert.equal(reopened.get(id).deliveredAt,undefined);
+  assert.equal(reopened.get(id).review.checkedAt,ledger.now());
+  assert.equal(health().ok,true);
+  assert.equal(await processJob(reopened,id,handlers),'already_sent');
+  assert.equal(sends,1);
+});
+
+test('legacy expired jobs with send evidence are never purged or automatically retried after review',async t=>{
+  const {ledger,id,advance}=fixture(t);
+  ledger.update(id,{status:'expired',sendingAt:ledger.now(),report:'draft'});
+  advance(91*86400000);
+  ledger.update('unrelated',{status:'sent'});
+  assert.equal(healthSnapshot({jobs:[ledger.get(id)]}).jobsNeedingAttention,1);
+  assert.equal(expireDailyJobs(ledger),1);
+  reconcileDailyJob(ledger,id,{outcome:'not_received',requestId:'review-2'});
+  assert.equal(healthSnapshot({jobs:[ledger.get(id)]}).jobsNeedingAttention,0);
+  assert.equal(await processJob(ledger,id,{}),'not_received');
+});
+
+test('send itself crossing noon distinguishes an unknown outcome from definite rejection',async t=>{
+  for (const definiteFailure of [false,true]) {
+    const {ledger,id,advance}=fixture(t);
+    advance(119*60000);
+    const status=await processJob(ledger,id,{generate:async()=>'report',send:async()=>{
+      advance(60001);
+      throw Object.assign(Error('failed'),{definiteFailure});
+    },onFailure:async()=>assert.fail('never send a late delay notice')});
+    assert.equal(status,definiteFailure?'expired':'needs_review');
+    assert.equal(healthSnapshot({jobs:[ledger.get(id)]}).jobsNeedingAttention,definiteFailure?0:1);
+  }
 });

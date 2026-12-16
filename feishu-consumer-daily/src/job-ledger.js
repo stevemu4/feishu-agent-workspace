@@ -26,24 +26,66 @@ export function dueReports(now, hour, minute, kind) {
   return now >= cutoff && now < dailyDeliveryDeadline(date) ? [date] : [];
 }
 
-// Run on startup and scheduler ticks, so old retry records cannot survive a restart.
+// A deadline ends automatic work, never the obligation to verify a missing receipt.
+export function needsVerification(job) {
+  return job.status === 'needs_review' || job.status === 'delivery_uncertain' ||
+    (job.status === 'expired' && !!job.sendingAt);
+}
+
+function stopDelivery(ledger, id, job, expiresAt) {
+  const unknown = job.sendingAt || needsVerification(job);
+  const status = unknown ? 'needs_review' : 'expired';
+  ledger.update(id, {
+    status, expiresAt, nextAttemptAt: 0, autoRetryStoppedAt: ledger.now(),
+    expiryReason: job.date && expiresAt === dailyDeliveryDeadline(job.date) ? 'daily_noon_cutoff' : 'delivery_deadline',
+  });
+  return status;
+}
+
+function terminal(job) {
+  return ['sent', 'needs_review', 'not_received'].includes(job.status) ||
+    (job.status === 'expired' && !job.sendingAt);
+}
+
 export function expireDailyJobs(ledger) {
   let expired = 0;
   for (const [id, job] of Object.entries(ledger.load().jobs)) {
-    if (job.kind !== 'daily' || !job.date || ['sent', 'expired', 'needs_review'].includes(job.status)) continue;
+    if (job.kind !== 'daily' || !job.date || terminal(job)) continue;
     const unlock = ledger.lock(id);
     if (!unlock) continue;
     try {
       const current = ledger.get(id);
-      if (['sent', 'expired', 'needs_review'].includes(current.status)) continue;
+      if (!current || terminal(current)) continue;
       const expiresAt = Math.min(current.expiresAt || Infinity, dailyDeliveryDeadline(current.date));
-      if (ledger.now() >= expiresAt) {
-        ledger.update(id, { expiresAt, status: 'expired', nextAttemptAt: 0, expiryReason: 'daily_noon_cutoff' });
+      if (ledger.now() >= expiresAt || current.status === 'expired') {
+        stopDelivery(ledger, id, current, expiresAt);
         expired++;
       } else if (current.expiresAt !== expiresAt) ledger.update(id, { expiresAt });
     } finally { unlock(); }
   }
   return expired;
+}
+
+// Record the operator's finding, not an invented platform delivery time.
+// Even a confirmed miss remains terminal until a separate manual send.
+export class ReviewError extends Error {}
+export function reconcileDailyJob(ledger, id, { outcome, messageId, requestId }) {
+  const unlock = ledger.lock(id);
+  if (!unlock) throw new ReviewError('任务处理中，稍后核验');
+  try {
+    const job = ledger.get(id);
+    if (job?.kind !== 'daily' || !needsVerification(job)) throw new ReviewError('任务不在待核验状态，请刷新');
+    if (!['received','not_received'].includes(outcome)) throw new ReviewError('请明确选择核验结果');
+    if (outcome === 'received' && !/^[A-Za-z0-9_-]{1,128}$/.test(messageId || '')) {
+      throw new ReviewError('请填写飞书消息编号');
+    }
+    if (outcome === 'not_received' && messageId) throw new ReviewError('未收到消息时请留空消息编号');
+    const review = { outcome, requestId, checkedAt: ledger.now(), sendingAt: job.sendingAt || null };
+    return ledger.update(id, {
+      status: outcome === 'received' ? 'sent' : 'not_received',
+      messageId: messageId || null, nextAttemptAt: 0, sendingAt: null, review,
+    });
+  } finally { unlock(); }
 }
 
 export class JobLedger {
@@ -60,7 +102,7 @@ export class JobLedger {
     state.jobs[id] = { ...state.jobs[id], ...values, updatedAt: this.now() };
     // Keep sufficient delivery history while bounding the ledger.
     for (const [key, item] of Object.entries(state.jobs)) {
-      if (['sent', 'expired'].includes(item.status) && item.updatedAt < this.now() - 90 * 86400000) delete state.jobs[key];
+      if (['sent', 'expired', 'not_received'].includes(item.status) && !needsVerification(item) && item.updatedAt < this.now() - 90 * 86400000) delete state.jobs[key];
     }
     atomicJson(this.file, state);
     return state.jobs[id];
@@ -94,14 +136,33 @@ export class JobLedger {
   }
 }
 
-export async function processJob(ledger, id, { generate, send, onFailure = () => {}, now = ledger.now, manual = false, requestId }) {
+export async function processJob(ledger, id, { generate, send, onFailure = () => {}, now = ledger.now, manual = false, requestId, initial, approvedBody }) {
   const unlock = ledger.lock(id);
   if (!unlock) return 'busy';
   try {
     let state = ledger.get(id);
     if (state?.status === 'sent') return 'already_sent';
-    if (!state || state.status === 'needs_review') return state?.status;
-    if (manual && !state.sendingAt) state = ledger.update(id, {status:'pending',expiresAt:now()+30*60000,nextAttemptAt:0,consoleRequestId:requestId});
+    if (state?.status === 'needs_review') return state.status;
+    if (manual && state && (state.sendingAt || needsVerification(state))) return 'needs_review';
+    // Resolve the approval under the same lock as scheduled delivery. Never create
+    // a job for an invalid preview, and never regenerate an approved text.
+    if (approvedBody) {
+      const report = prepareReportForDelivery(approvedBody());
+      if (!report.trim() || (state?.report && prepareReportForDelivery(state.report) !== report)) return 'preview_required';
+      if (state && !state.report) state = ledger.update(id, {report});
+      if (!state && initial) state = ledger.ensure(id, {...initial,report});
+    }
+    if (!state && initial) state = ledger.ensure(id, initial);
+    if (!state) return;
+    if (state.status === 'expired' && state.sendingAt && state.kind === 'daily') {
+      return stopDelivery(ledger, id, state, state.expiresAt || dailyDeliveryDeadline(state.date));
+    }
+    if (manual) {
+      // A verified miss requires a new idempotency key for this explicit delivery.
+      const uuid = state.status === 'not_received' ? deliveryUuid(id + ':' + state.review.requestId) : state.uuid;
+      state = ledger.update(id, { status:'pending', uuid, expiresAt:now()+30*60000, nextAttemptAt:0, manualRequestId:requestId });
+    }
+    if (state.status === 'not_received') return state.status;
     if (state.status === 'expired') return 'expired';
     if (!manual && state.kind === 'daily' && state.date) {
       const expiresAt = Math.min(state.expiresAt || Infinity, dailyDeliveryDeadline(state.date));
@@ -109,10 +170,12 @@ export async function processJob(ledger, id, { generate, send, onFailure = () =>
     }
     const expireIfDue = () => {
       if (!state.expiresAt || now() < state.expiresAt) return false;
+      if (state.kind === 'daily' && state.date) return stopDelivery(ledger, id, state, state.expiresAt);
       ledger.update(id, { status: 'expired', nextAttemptAt: 0 });
-      return true;
+      return 'expired';
     };
-    if (expireIfDue()) return 'expired';
+    const stopped = expireIfDue();
+    if (stopped) return stopped;
     if (state.nextAttemptAt > now()) return 'waiting';
     // Feishu UUID deduplication has a bounded window. Never blindly resend an
     // uncertain delivery beyond it, including after a crash or long sleep.
@@ -129,7 +192,8 @@ export async function processJob(ledger, id, { generate, send, onFailure = () =>
         state = ledger.update(id, { report, status: 'ready' });
       }
       // Generation or laptop sleep may cross noon; check again immediately before sending.
-      if (expireIfDue()) return 'expired';
+      const stopped = expireIfDue();
+      if (stopped) return stopped;
       state = ledger.update(id, { status: 'sending', sendingAt: state.sendingAt || now() });
       const messageId = await send(state.report, state.uuid);
       if (!messageId) throw new Error('飞书未返回 message_id，发送结果不确定');
@@ -137,8 +201,9 @@ export async function processJob(ledger, id, { generate, send, onFailure = () =>
       return 'sent';
     } catch (error) {
       state = ledger.get(id);
-      if (expireIfDue()) return 'expired';
       if (error.definiteFailure) state = ledger.update(id, { sendingAt: null });
+      const stopped = expireIfDue();
+      if (stopped) return stopped;
       const permanent = [400, 401, 403, 432].includes(error.status);
       const delays = [5, 15, 30, 60, 120, 180, 240, 360];
       const delayMs = state.sendingAt ? 5 * 60000 : Math.max(error.retryAfterMs || 0, (permanent ? 360 : delays[Math.min(state.attempts - 1, delays.length - 1)]) * 60000);

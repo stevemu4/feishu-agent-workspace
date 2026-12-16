@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AgentError, type Gateway, type Extraction, type Source, type Member, type Job } from './types.ts';
+import { handoffTemplate, isHandoffRequest } from './handoff.ts';
+import { acceptsInboxEntry } from './delivery.ts';
 import { Store } from './store.ts';
 import { linksIn, sourceKey, type Incoming } from './links.ts';
 import { reportParts, textParts, plainReportParts, plainTextParts } from './cards.ts';
@@ -44,8 +46,10 @@ export class Engine {
     if (!chats.includes(event.chatId) || store.state.events[event.id] || store.state.inbox![event.id]) return;
     if (this.o.privateReplyOnly && (!event.sourceChatId || event.sourceChatId === event.chatId)) return;
     if (!this.allowed(event.actorId, event.chatId)) return;
-    if (!linksIn(event.text).length && !/^\/?(绑定周会|重新整理|帮助|状态)(?:\s|$)/.test(event.text)) return;
-    store.state.inbox![event.id] = event;
+    if (isHandoffRequest(event.text)) {
+      if (!this.o.privateReplyOnly) return;
+    } else if (!linksIn(event.text).length && !/^\/?(绑定周会|重新整理|帮助|状态)(?:\s|$)/.test(event.text)) return;
+    store.state.inbox![event.id] = { ...event, privateReply: !!this.o.privateReplyOnly };
     store.save();
   }
   accept(event: Incoming): Promise<void> {
@@ -55,6 +59,7 @@ export class Engine {
   private drainInbox(): Promise<void> {
     const task = this.incoming.then(async () => {
       for (const event of Object.values(this.o.store.state.inbox!)) {
+        if (!acceptsInboxEntry(event, !!this.o.privateReplyOnly)) continue;
         await this.receive(event);
         delete this.o.store.state.inbox![event.id];
         this.o.store.save();
@@ -92,23 +97,30 @@ export class Engine {
     if (this.o.privateReplyOnly && (!e.sourceChatId || e.sourceChatId === e.chatId)) return;
     const binding = store.state.bindings[e.chatId];
     if (!this.allowed(e.actorId, e.chatId)) return;
-    const refs = linksIn(e.text);
+    const handoff = isHandoffRequest(e.text);
+    if (handoff && !this.o.privateReplyOnly) return;
+    const refs = handoff ? [] : linksIn(e.text);
     const bind = /^\/?绑定周会(?:\s|$)/.test(e.text),
       again = /^\/?重新整理(?:\s|$)/.test(e.text);
-    if (!refs.length && !bind && !again && !/^\/?(帮助|状态)$/.test(e.text)) return;
+    if (!handoff && !refs.length && !bind && !again && !/^\/?(帮助|状态)$/.test(e.text)) return;
     try {
-      if (/^\/?帮助$/.test(e.text))
+      if (handoff) this.notice(e, handoffTemplate(e.text));
+      else if (/^\/?帮助$/.test(e.text))
         this.notice(
           e,
-          `${this.o.privateReplyOnly ? '当前为私聊测试模式，只回复你的私聊，不向群发送。\n' : ''}绑定周会 <飞书文档或表格链接>：设置参考周会；直接发送纪要或妙记链接：整理结果；重新整理 <链接>：发送更新版；状态：查看待核验和失败任务。仅配置的操作人可触发。`,
+          `${this.o.privateReplyOnly ? '当前为私聊模式，结果只回复本人私聊。参考群仅用于匹配周会资料和成员。发送「移交模板」可获取会后行动文字草稿，需本人另行交接。\n' : ''}绑定周会 <飞书文档或表格链接>：设置参考周会；直接发送纪要或妙记链接：整理结果；重新整理 <链接>：发送更新版；状态：查看待核验和失败任务。仅配置的操作人可触发。`,
         );
       else if (/^\/?状态$/.test(e.text)) {
         const jobs = Object.values(store.state.jobs).filter(
-          j => j.chatId === e.chatId && !!j.privateReply === !!this.o.privateReplyOnly && j.ref.token !== 'notice',
+          j =>
+            j.chatId === e.chatId &&
+            !!j.privateReply === !!this.o.privateReplyOnly &&
+            (!j.privateReply || (j.actorId === e.actorId && j.sourceChatId === e.sourceChatId)) &&
+            j.ref.token !== 'notice',
         );
         this.notice(
           e,
-          `周会：${binding ? '已绑定' : '未绑定'}\n处理中 ${jobs.filter(j => !['sent', 'failed', 'uncertain'].includes(j.status)).length}；已完成 ${jobs.filter(j => j.status === 'sent').length}；待核验 ${jobs.filter(j => j.status === 'uncertain').length}；失败 ${jobs.filter(j => j.status === 'failed').length}。\n待核验任务不会自动重发，请先检查群内是否已收到。`,
+          `周会：${binding ? '已绑定' : '未绑定'}\n处理中 ${jobs.filter(j => !['sent', 'failed', 'uncertain'].includes(j.status)).length}；已完成 ${jobs.filter(j => j.status === 'sent').length}；待核验 ${jobs.filter(j => j.status === 'uncertain').length}；失败 ${jobs.filter(j => j.status === 'failed').length}。\n待核验任务不会自动重发，请先检查${this.o.privateReplyOnly ? '本人私聊' : '群内'}是否已收到。`,
         );
       } else if (bind) {
         if (refs.length !== 1 || refs[0].kind === 'minutes')
@@ -120,16 +132,20 @@ export class Engine {
           revision: (binding?.revision || 0) + 1,
           updatedAt: this.now(),
         };
-        this.notice(e, `已绑定周会：${source.title}。以后在本群直接发送会议纪要或妙记链接即可。`);
+        const where = this.o.privateReplyOnly ? '本人私聊' : '本群';
+        this.notice(e, `已绑定周会：${source.title}。以后在${where}直接发送会议纪要或妙记链接即可。`);
       } else {
         if (!binding) throw new AgentError('binding', '请先发送：绑定周会 <链接>。');
         if (!refs.length) throw new AgentError('input', '请提供会议纪要或妙记链接。');
         if (refs.length > 10) throw new AgentError('input', '每次最多提交 10 个纪要链接。');
         // Resolve every link before committing jobs: a failure never leaves a half-enqueued event.
         const resolved = await Promise.all(refs.map(r => gateway.resolve(r)));
-        for (const ref of resolved) {
+        // Ordinary group conversation may share the weekly reference without asking for a report.
+        const candidates = resolved.filter(ref => sourceKey(ref) !== sourceKey(binding.weekly));
+        if (!candidates.length && (this.o.privateReplyOnly || again))
+          this.notice(e, '这是周会参考资料，请另发本次纪要或妙记链接。');
+        for (const ref of candidates) {
           const key = `${this.o.privateReplyOnly ? `private:${e.actorId}:${e.sourceChatId}:` : ''}${e.chatId}:${sourceKey(ref)}`;
-          if (sourceKey(ref) === sourceKey(binding.weekly)) continue;
           if (ref.kind === 'sheets') {
             this.notice(e, '电子表格用于绑定周会；会议记录请使用普通文档或妙记链接。');
             continue;
@@ -344,18 +360,7 @@ export class Engine {
     j.status = 'ready';
     this.o.store.save();
   }
-  submitConsole(input: {meeting: Job['ref']; weekly: Job['weekly']; chatId: string; sourceChatId: string; actorId: string; requestId: string}): string {
-    const chatId=input.chatId;
-    if(!this.o.chats.includes(chatId)||!this.allowed(input.actorId,chatId))throw new AgentError('permission','未授权的参考群');
-    const verified=Object.values(this.o.store.state.jobs).some(j => j.privateReply && j.actorId===input.actorId && j.sourceChatId===input.sourceChatId && j.sourceChatId!==j.chatId);
-    if(!this.o.privateReplyOnly || this.o.messageFormat!=='text' || !chatId || !verified) throw new AgentError('permission','未核验的本人私聊');
-    const id='console-'+input.requestId;
-    if(this.o.store.state.jobs[id]) return id;
-    const j: Job={id,consoleSubmission:true,chatId,actorId:input.actorId,messageId:id,ref:input.meeting,key:id,sourceChatId:input.sourceChatId,deliveryChatId:input.sourceChatId,privateReply:true,weekly:input.weekly,bindingRevision:0,updated:false,createdAt:this.now(),nextAt:0,status:'queued',parts:[]};
-    this.o.store.state.jobs[id]=j;this.o.store.save();return id;
-  }
   private assertBinding(j: Job) {
-    if (j.consoleSubmission && j.privateReply) return;
     if (this.o.store.state.bindings[j.chatId]?.revision !== j.bindingRevision)
       throw new AgentError('binding_changed', '处理期间周会绑定发生变化，请重新提交纪要。');
   }

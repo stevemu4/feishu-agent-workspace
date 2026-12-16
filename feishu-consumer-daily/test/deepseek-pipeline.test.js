@@ -48,7 +48,7 @@ return {ok:true,json:async()=>({choices:[{finish_reason:process.env.TEST_LENGTH?
   const afterFailure=fs.readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(afterFailure.filter(c=>c.url.endsWith('/completions')).length,5); // no identical API fallback on truncation
   assert.equal(fs.existsSync(path.join(dir,'runtime/report-jobs.json')),false);
-  // Console preview reads source caches, generates a fresh report, and writes no new content.
+  // Report preview reads source caches, generates a fresh report, and writes no new content.
   const contentDirs=['runtime/reports','runtime/articles'];
   const snapshot=()=>contentDirs.flatMap(d=>fs.readdirSync(path.join(dir,d),{recursive:true}).filter(n=>fs.statSync(path.join(dir,d,n)).isFile()).map(n=>[d+'/'+n,fs.readFileSync(path.join(dir,d,n),'utf8')])).sort((a,b)=>a[0].localeCompare(b[0]));
   fs.rmSync(path.join(dir,'runtime/reports'),{recursive:true});fs.mkdirSync(path.join(dir,'runtime/reports'));

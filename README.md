@@ -1,22 +1,26 @@
-# 飞书 Agent 与操作台
+# 飞书四助手与监控站
 
-四个飞书 Agent 和操作台在下表。配套监控站在 `agent-monitor/`，历史链接整理员在 `link-organizer/`。 [历史改动说明](./CHANGELOG.md)
+在飞书会话中使用助手，在[监控站](https://monitor.linlee.com.cn/)查看运行状态、待核对事项和用量。网站只读，收到异常提示时请回到对应的飞书会话核对。
 
-本仓库统一维护操作台与四个飞书 Agent 的源码。进入对应目录可查看各项目的 README、运行脚本和测试。
+| 模块 | 用途 |
+| --- | --- |
+| [消费日报](feishu-consumer-daily/) | 汇总资讯并按日发送 |
+| [项目管理](feishu-project-management/) | 跟进群内项目、进度表与每日汇总 |
+| [合同审阅](feishu-contract-review/) | 审阅合同并返回审阅结果 |
+| [会议纪要](feishu-meeting-minutes/) | 整理会议内容并投递纪要 |
+| [监控站](agent-monitor/) | 接收签名心跳，展示业务记录、服务状态和费用 |
 
-| 项目目录 | 职责 | 合并时的源提交 |
-| --- | --- | --- |
-| [操作台](./agent-console/) | 查看运行状态、任务与日志，提供管理入口。 | [`ab9991a`](https://github.com/stevemu4/feishu-agent-workspace/commit/ab9991abf09694d6c5d8ad0ad066bc9afca27f9a) |
-| [消费日报](./feishu-consumer-daily/) | 采集消费资讯，生成飞书日报。 | [`ea6c313`](https://github.com/stevemu4/feishu-agent-workspace/commit/ea6c31334404822b6fbca7f8d3f293f5634e248a) |
-| [合同审阅](./feishu-contract-review/) | 处理合同审阅请求，返回审阅意见。 | [`007ad12`](https://github.com/stevemu4/feishu-agent-workspace/commit/007ad1294ace585f4e60f6c0c9960705dbe9bcbb) |
-| [会议纪要](./feishu-meeting-minutes/) | 整理会议内容，生成纪要。 | [`de8d09a`](https://github.com/stevemu4/feishu-agent-workspace/commit/de8d09ad1daddf3e3fe5dec7112135485dd6fd76) |
-| [项目管理](./feishu-project-management/) | 跟踪项目进度、待办和提醒。 | [`a678ac2`](https://github.com/stevemu4/feishu-agent-workspace/commit/a678ac29b9e8a25628beaee0b316fa7c303ace01) |
+## 本地验证
 
-## 获取代码
+使用 Node.js 26.2.0 和 npm，在仓库根目录执行以下命令。测试和演示应使用独立的临时数据，不要连接生产机器人。
 
 ```sh
-git clone https://github.com/stevemu4/feishu-agent-workspace.git
-cd feishu-agent-workspace
+set -e
+for dir in feishu-* agent-monitor/web-app; do
+  (cd "$dir" && npm ci && npm test)
+done
+node --test agent-monitor/collector/*.test.mjs
+(cd agent-monitor/web-app && npm run build && npm run check && node tests/standalone.mjs --port 3427)
 ```
 
-五个项目各自保留依赖、配置和运行入口。请在对应项目目录中安装依赖和执行命令。
+[网站演示及采集说明](agent-monitor/README.md)中列出了模拟数据的启动方式。部署时单独配置各服务的凭据、签名密钥和数据目录。不要将生产配置、消息内容或运行账本提交到仓库。

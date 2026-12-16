@@ -45,8 +45,8 @@ export function projectAlerts(entries, directory, now = Date.now()) {
   const projectId = key => key.slice(0,key.lastIndexOf(':'));
   const open = entries.filter(([key])=>!projects.get(projectId(key))?.closure);
   const attention = open.filter(([key,row])=>
-    (key.endsWith(':'+today) && row.count >= 3) || (row.delivery && now-row.delivery.startedAt >= 50*60000));
-  const result = {pending:open.filter(([key,row])=>key.endsWith(':'+today) && row.count<3).length,attention:attention.length};
+    (key.endsWith(':'+today) && (row.count >= 3 || row.reason==='bot_outside_chat')) || (row.delivery && now-row.delivery.startedAt >= 50*60000));
+  const result = {pending:open.filter(([key,row])=>key.endsWith(':'+today) && row.count<3 && row.reason!=='bot_outside_chat' && !(row.delivery && now-row.delivery.startedAt>=50*60000)).length,attention:attention.length};
   const history = [];
   for(const p of projects.values()){
     if(!p.closure || p.active || !Array.isArray(p.closure.alerts)) continue;

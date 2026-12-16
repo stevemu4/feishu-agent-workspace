@@ -91,7 +91,7 @@ test("rejects daily update IDs that are not backed by the supplied project and m
   assert.equal(result.updates[0].ownerId, "u_member");
 });
 
-test("runs one daily summary per project date and applies high-confidence updates on uncontested nodes", async () => {
+test("runs one daily summary per project date and holds high-confidence updates on uncontested nodes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "project-daily-runner-"));
   try {
     const store = new InMemoryTableStore();
@@ -115,7 +115,7 @@ test("runs one daily summary per project date and applies high-confidence update
     const notifier: GroupNotifier = {
       async sendGroupMessage(_chatId, text) { sent.push(text); }
     };
-    let syncCount = 0;
+    let syncCount = 0, pendingCount = 0;
     const runner = new DailySummaryRunner(
       { timeZone: "Asia/Shanghai", targetMinutes: 0, retentionDays: 30 },
       {
@@ -125,6 +125,7 @@ test("runs one daily summary per project date and applies high-confidence update
         processor: new MessageProcessor(store, notifier),
         listMembers: async () => [{ id: "u_owner", name: "负责人" }],
         syncProject: async () => { syncCount += 1; },
+        collectConfirmations: async (_project, items) => { pendingCount = items.length; return pendingCount; },
         summarizer: {
           async summarize() {
             return {
@@ -155,12 +156,16 @@ test("runs one daily summary per project date and applies high-confidence update
     const first = await runner.runDue(() => now);
     const second = await runner.runDue(() => now);
     assert.equal(first[0].status, "completed");
-    assert.equal(first[0].updates, 1);
+    assert.equal(first[0].updates, 0);
+    assert.equal(pendingCount, 2);
+    const run = await archive.getDailySummaryRun("chat_test","2026-07-07");
+    assert.equal(run?.tableState,"unbound");
+    assert.equal(run?.proposedCount,1);
     assert.equal(second[0].status, "already_completed");
-    assert.equal((await store.getProject(project.id))?.milestones[0].status, "已完成");
-    assert.equal(syncCount, 1);
+    assert.equal((await store.getProject(project.id))?.milestones[0].status, "未开始");
+    assert.equal(syncCount, 0);
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /已依据原始群消息复核 1 项/);
+    assert.match(sent[0], /拟改 1 项，本次未写表/);
     assert.match(sent[0], /只写执行负责人、开始日期和理论日期/);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -276,7 +281,7 @@ for (const collaboration of [false, true]) {
   });
 }
 
-test("retries Bitable sync for evidence already applied before a sync failure", async () => {
+test("retries durable confirmation capture for high-confidence evidence before delivery", async () => {
   const directory = await mkdtemp(join(tmpdir(), "project-daily-retry-"));
   try {
     const store = new InMemoryTableStore();
@@ -292,7 +297,8 @@ test("retries Bitable sync for evidence already applied before a sync failure", 
       {
         store, archive, notifier, processor: new MessageProcessor(store),
         listMembers: async () => [],
-        syncProject: async () => { if (++syncAttempts === 1) throw new Error("temporary sync failure"); },
+        syncProject: async () => assert.fail("must not sync"),
+        collectConfirmations: async () => { if (++syncAttempts === 1) throw new Error("temporary capture failure"); return 1; },
         summarizer: { async summarize() { return { summary: "启动会开始了", updates: [{ sourceMessageId: "retry-source", milestoneId: "kickoff", status: "进行中", confidence: "high", reason: "原消息明确说明" }] }; } }
       }
     );
@@ -303,7 +309,7 @@ test("retries Bitable sync for evidence already applied before a sync failure", 
     assert.equal((await makeRunner().runDue(() => now))[0].status, "completed");
     assert.equal(syncAttempts, 2);
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /已依据原始群消息复核 1 项/);
+    assert.match(sent[0], /拟改 1 项，本次未写表/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -319,3 +325,27 @@ function message(id: string, sentAt: string, text: string): ChatMessage {
     sentAt
   };
 }
+
+test("replacing a project during model inference suppresses old drafts and delivery",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"rebind-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {FileTableStore}=await import("../src/adapters/fileTableStore.ts");
+  const store=new FileTableStore(join(dir,"projects.json"));
+  const archive=new FileMessageArchive(join(dir,"archive.json"));
+  const input={templateId:"t",projectName:"old",chatId:"chat_test",ownerId:"pm",boundAt:"2026-07-07T02:00:00Z"};
+  await store.saveTemplate("t",[{id:"id",name:"设计稿",dependencyIds:[],ownerId:"unknown_owner",plannedFinishAt:"2026-07-09"}]);
+  await store.createProjectFromTemplate(input);
+  await archive.append(message("previous","2026-07-07T01:00:00Z","旧消息"));
+  await archive.append(message("current","2026-07-07T03:00:00Z","新消息"));
+  const runner=new DailySummaryRunner({timeZone:"Asia/Shanghai",targetMinutes:0,retentionDays:30},{
+    store,archive,listMembers:async()=>[],notifier:{sendGroupMessage:async()=>assert.fail("no delivery")},
+    collectConfirmations:async()=>assert.fail("no drafts"),
+    summarizer:{async summarize({messages}){
+      assert.deepEqual(messages.map(x=>x.id),["current"]);
+      await store.createProjectFromTemplate({...input,projectName:"new"});
+      return {summary:"old",updates:[{sourceMessageId:"current",milestoneId:"id",confidence:"high",plannedFinishAt:"2026-07-20",reason:"date"}]};
+    }}
+  });
+  assert.equal((await runner.runDue(()=>new Date("2026-07-07T12:00:00Z")))[0].status,"binding_changed");
+  assert.equal((await store.getProjectByChatId("chat_test"))?.milestones[0].plannedFinishAt,"2026-07-09");
+  assert.equal(await archive.getLatestDailySummaryRun("chat_test"),undefined);
+});

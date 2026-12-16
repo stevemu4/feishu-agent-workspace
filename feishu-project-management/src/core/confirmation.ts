@@ -1,3 +1,4 @@
+import { acceptsGroupMessage } from "./groupCollaboration.ts";
 import { createHash } from "node:crypto";
 import type { ChatMessage, MilestoneRecord, ProjectRecord } from "./types.ts";
 import type { DailySummaryCandidate, DailySummaryResult } from "./dailySummary.ts";
@@ -19,6 +20,7 @@ export interface ConfirmationItem extends ConfirmationCandidate {
   milestoneName?: string;
   evidence: Array<Pick<ChatMessage, "id" | "senderName" | "sentAt" | "text">>;
   baseline: ConfirmationPatch;
+  target?: { tableId: string; recordId: string };
   ownerNames: Record<string, string>;
   status: ConfirmationStatus;
   revision: number;
@@ -31,7 +33,11 @@ export interface ConfirmationItem extends ConfirmationCandidate {
   history: Array<{ at: string; actorId: string; action: string; patch?: ConfirmationPatch }>;
 }
 export const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
-export const bindingKey = (project: ProjectRecord) => fingerprint(`${project.id}:${project.chatId}:${project.external?.bitableAppToken || ""}`);
+export const bindingKey = (project: ProjectRecord) => {
+  const identity = `${project.id}:${project.chatId}:${project.external?.bitableAppToken || ""}`;
+  const version = project.collaboration?.enabledAt || (!project.external?.tableId && project.boundAt === project.createdAt ? undefined : project.boundAt);
+  return fingerprint(version ? `${identity}:${version}:${project.external?.tableId || ""}` : identity);
+};
 
 export function validConfirmationDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^20\d{2}-\d{2}-\d{2}$/.test(value)) return false;
@@ -89,7 +95,7 @@ export function partitionDailyConfirmations(result: DailySummaryResult): { autom
 
 export function makeConfirmation(project: ProjectRecord, candidate: ConfirmationCandidate, messages: ChatMessage[], members: Array<{id: string; name: string}>, now: string): ConfirmationItem | undefined {
   const evidence = messages.filter((m) => m.chatId === project.chatId && candidate.sourceMessageIds.includes(m.id));
-  if (!evidence.length) return undefined;
+  if (!evidence.length || evidence.some(m => !acceptsGroupMessage(project, m.sentAt))) return undefined;
   const milestone = project.milestones.find((m) => m.id === candidate.milestoneId);
   const ids = [...new Set(evidence.map((m) => m.id))].sort();
   return {

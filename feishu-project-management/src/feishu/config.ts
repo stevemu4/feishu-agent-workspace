@@ -1,9 +1,7 @@
-import { applyOverrides } from '../console/adapter-kit.mjs';
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 loadDotEnv(resolve(process.cwd(), ".env"));
-applyOverrides("project");
 
 export interface FeishuRuntimeConfig {
   appId: string;

@@ -12,7 +12,7 @@ export function dailyAlerts(entries) {
     const [kind,date]=id.split(':');
     return [id,{kind,date,...job}];
   });
-  const failed=normalized.filter(([_,j])=>j.kind==='daily' && (j.status==='needs_review' || (!['sent','expired'].includes(j.status) && j.attempts>=3)));
+  const failed=normalized.filter(([_,j])=>j.kind==='daily' && (['needs_review','delivery_uncertain'].includes(j.status) || (j.status==='expired'&&j.sendingAt) || (!['sent','expired','not_received'].includes(j.status) && j.attempts>=3)));
   const alerts=failed.map(([id,j])=>{
     let reason='daily_retry';
     if(j.status==='needs_review'||j.status==='delivery_uncertain'||j.sendingAt) reason='daily_uncertain';
@@ -25,10 +25,13 @@ export function dailyAlerts(entries) {
 }
 
 export function contractAlerts(jobs) {
-  return newest(jobs.filter(j=>['needs_review','failed'].includes(j.status)).map(j=>{
+  return newest(jobs.filter(j=>['needs_review','failed'].includes(j.status)||j.archive?.degraded===true||['failed_notified','failure','unparsed'].includes(j.outcome)).map(j=>{
     const steps=j.steps??{};
     let reason='contract_failed';
-    if(j.status==='needs_review') {
+    if(j.archive?.degraded===true)reason='contract_degraded';
+    else if(j.outcome==='unparsed')reason='contract_unparsed';
+    else if(j.outcome==='failed_notified')reason='contract_notified';
+    else if(j.status==='needs_review') {
       if(steps.record && !steps.record.done) reason='contract_record';
       else if(steps.card && !steps.card.done) reason='contract_receipt';
       else reason='contract_check';

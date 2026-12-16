@@ -50,6 +50,7 @@ test('real handler queues one help reply, preserves isolation, and never calls t
   const jobs = fs.readdirSync('data/review-jobs').map(f => JSON.parse(fs.readFileSync(path.join('data/review-jobs', f))));
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].status, 'done');
+  assert.equal(jobs[0].outcome, 'help');
   // Successful jobs deliberately clear their payloads, retaining a dedupe tombstone.
   assert.deepEqual(jobs[0].steps, {});
   assert.equal(fs.existsSync('data/records.jsonl'), false);

@@ -2,7 +2,7 @@ import {dailyAlerts,contractAlerts,meetingAlerts} from './task-alerts.mjs';
 import {projectAlerts} from './project-alerts.mjs';
 import {collectResources} from './resources.mjs';
 import fs from 'node:fs';
-import {syncArchives} from './usage-archive.mjs';
+import {syncArchives,folders,ledgers} from './usage-archive.mjs';
 import {sign} from 'node:crypto';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -23,6 +23,10 @@ export function usageSummary(u){
  const int=v=>Number.isSafeInteger(v)&&v>=0;
  if(!u||![u.calls,u.failures,u.unpriced].every(int)||u.unpriced>u.calls||u.failures>u.calls||![u.lowerCny,u.upperCny].every(v=>Number.isFinite(v)&&v>=0)||u.upperCny<u.lowerCny)return null;
  const result=Object.fromEntries(keys.map(k=>[k,u[k]]));
+ const reasons=['failed','provider','model','expired','missing','other'];
+ if(u.unpricedReasons&&reasons.every(k=>int(u.unpricedReasons[k]))&&reasons.reduce((sum,k)=>sum+u.unpricedReasons[k],0)===u.unpriced){
+  result.unpricedReasons=Object.fromEntries(reasons.map(k=>[k,u.unpricedReasons[k]]));
+ }
  const counts=['inputTokens','outputTokens','cacheHitTokens'];const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
  if(counts.every(k=>int(u[k]))&&u.cacheHitTokens<=u.inputTokens&&[u.from,u.to,u.pricingSnapshot].every(validDate)&&u.from<=u.to&&u.kinds&&typeof u.kinds==='object'){
   const modelCalls=(u.kinds.chat??0)+(u.kinds.responses??0),searchCalls=u.kinds.search??0,fetchCalls=u.kinds.fetch??0,otherCalls=u.calls-modelCalls-searchCalls-fetchCalls;
@@ -42,7 +46,7 @@ export function applyRuntime(agent,snapshot,{pid,now=Date.now()}){
 function readRuntime(agent,dir,label){try{
  const {pid}=parseServiceStatus(serviceStatus(label));
  applyRuntime(agent,json(path.join(dir,'data/monitor-runtime.json')),{pid});
-}catch{}}
+}catch{ /* Optional telemetry unavailable. Preserve the unknown state. */ }}
 export function activitySummary(rows,kind,timeKey){
  const times=rows.map(x=>asTime(x[timeKey])).filter(Boolean);
  return {kind,count:rows.length,lastAt:times.length?maxOf(times):null};
@@ -60,7 +64,9 @@ export function summarizeMeeting(state,privateOnly){
 // Same rule as applyRuntime: healthy only when ok, connected and nothing needs attention.
 export function consumerHealth(running,h){
  const attention=Number.isSafeInteger(h?.jobsNeedingAttention)&&h.jobsNeedingAttention>=0?h.jobsNeedingAttention:null;
- return {connection:h?.wsConnected?'connected':'disconnected',attention,health:!running?'down':h?.ok&&h.wsConnected&&!attention?'healthy':'attention'};
+ const schedule=typeof h?.dailyTime==='string'&&/^(?:0[0-9]|1[01]):[0-5][0-9]$/.test(h.dailyTime)
+   ?{dailyTime:h.dailyTime}:h?.dailyScheduleIssue||h?.dailyTime?{dailyScheduleInvalid:true}:{};
+ return {...schedule,connection:h?.wsConnected?'connected':'disconnected',attention,health:!running?'down':h?.ok&&h.wsConnected&&!attention&&!schedule.dailyScheduleInvalid?'healthy':'attention'};
 }
 // The server rejects the whole packet if any count exceeds this; clamp instead of losing all four agents.
 export const COUNT_LIMIT=100000;
@@ -75,43 +81,67 @@ export function clampCounts(packet){
  }
  return packet;
 }
+export function reviewActivity(rows){
+ const seen=new Set();
+ return activitySummary(rows.filter(row=>{
+  if(row.status!=='summarized')return false;
+  if(!row.messageId)return true;
+  if(seen.has(row.messageId))return false;
+  seen.add(row.messageId);return true;
+ }),'reviews','createdAt');
+}
+export function contractNeedsAttention(job){
+ return ['failed','needs_review'].includes(job.status)||['failed_notified','failure','unparsed'].includes(job.outcome)||job.archive?.degraded===true;
+}
 export async function collect(){
  const consumer=initial('consumer','com.fiora.consumer-daily-bot','daily');
  try{const r=await fetch('http://127.0.0.1:8766/healthz',{signal:AbortSignal.timeout(4000),redirect:'error'});Object.assign(consumer,consumerHealth(consumer.running,await r.json()));}catch{if(consumer.running)consumer.health='attention'}
- try{const entries=Object.entries(json(path.join(root,'消费日报代码库/runtime/report-jobs.json')).jobs);
+ try{const entries=Object.entries(json(path.join(root,folders.consumer,'runtime/report-jobs.json')).jobs);
  const daily=dailyAlerts(entries);
  consumer.attention=Math.max(consumer.attention??0,daily.count);
  if(daily.count){consumer.taskAlerts=daily.alerts;if(consumer.running)consumer.health='attention';}
- const rows=entries.map(([,j])=>j).filter(x=>x.kind==='daily');consumer.pending=rows.filter(x=>!['sent','expired','needs_review'].includes(x.status)).length;const last=rows.filter(x=>x.status==='sent'&&asTime(x.deliveredAt)).sort((a,b)=>asTime(b.deliveredAt)-asTime(a.deliveredAt))[0];consumer.lastSuccessAt=asTime(last?.deliveredAt);consumer.lastSuccessDate=last?.date??null;consumer.dataReadable=true;}catch{consumer.health=consumer.running?'attention':'down'}
- try{consumer.usage=usageSummary(await(await fetch('http://127.0.0.1:8766/usage',{signal:AbortSignal.timeout(4000),redirect:'error'})).json());}catch{}
+ const rows=entries.map(([,j])=>j).filter(x=>x.kind==='daily');consumer.pending=rows.filter(x=>!['sent','expired','needs_review','delivery_uncertain','not_received'].includes(x.status)).length;const last=rows.filter(x=>x.status==='sent'&&asTime(x.deliveredAt)).sort((a,b)=>asTime(b.deliveredAt)-asTime(a.deliveredAt))[0];consumer.lastSuccessAt=asTime(last?.deliveredAt);consumer.lastSuccessDate=last?.date??null;consumer.dataReadable=true;}catch{consumer.health=consumer.running?'attention':'down'}
+ try{consumer.usage=usageSummary(await(await fetch('http://127.0.0.1:8766/usage',{signal:AbortSignal.timeout(4000),redirect:'error'})).json());}catch{ /* Optional telemetry unavailable. Preserve the unknown state. */ }
  const project=initial('project','com.fiora.project-progress-agent','summary');
  try{let entries=[];
- try {entries=json(path.join(root,'项目管理代码库/data/daily-summary-retries.json')).entries;} catch(error){if(error.code!=='ENOENT')throw error;}
- if(!entries.length && !fs.existsSync(path.join(root,'项目管理代码库/data/feishu-store.json')))throw Error('project_index_unavailable');
- Object.assign(project,projectAlerts(entries,path.join(root,'项目管理代码库')));project.dataReadable=true;if(project.attention&&project.running)project.health='attention';}catch{if(project.running)project.health='attention'}
+ try {entries=json(path.join(root,folders.project,'data/daily-summary-retries.json')).entries;} catch(error){if(error.code!=='ENOENT')throw error;}
+ if(!entries.length && !fs.existsSync(path.join(root,folders.project,'data/feishu-store.json')))throw Error('project_index_unavailable');
+ Object.assign(project,projectAlerts(entries,path.join(root,folders.project)));project.dataReadable=true;if(project.attention&&project.running)project.health='attention';}catch{if(project.running)project.health='attention'}
  // Extract only a delivery timestamp from bounded logs; never upload raw log lines.
- try{const file=path.join(root,'项目管理代码库/logs/launchd.out.log');const fd=fs.openSync(file,'r');try{const size=fs.fstatSync(fd).size;const buf=Buffer.alloc(Math.min(size,1024*1024));fs.readSync(fd,buf,0,buf.length,Math.max(0,size-buf.length));for(const line of buf.toString().split('\n').reverse()){if(!line.includes('daily_summary_delivered'))continue;try{const x=JSON.parse(line);if(x.status==='daily_summary_delivered'&&asTime(x.completedAt)){project.lastSuccessAt=asTime(x.completedAt);break}}catch{}}}finally{fs.closeSync(fd)}}catch{}
- try{const archive=json(path.join(root,'项目管理代码库/data/message-archive.json'));project.activity=activitySummary(Object.values(archive.messages),'messages','sentAt');const times=Object.values(archive.dailySummaryRuns).map(x=>asTime(x.completedAt)).filter(Boolean);if(times.length)project.lastSuccessAt=Math.max(project.lastSuccessAt??0,maxOf(times));}catch{}
- readRuntime(project,path.join(root,'项目管理代码库'),'com.fiora.project-progress-agent');
+ try{const file=path.join(root,folders.project,'logs/launchd.out.log');const fd=fs.openSync(file,'r');try{const size=fs.fstatSync(fd).size;const buf=Buffer.alloc(Math.min(size,1024*1024));fs.readSync(fd,buf,0,buf.length,Math.max(0,size-buf.length));for(const line of buf.toString().split('\n').reverse()){if(!line.includes('daily_summary_delivered'))continue;try{const x=JSON.parse(line);if(x.status==='daily_summary_delivered'&&asTime(x.completedAt)){project.lastSuccessAt=asTime(x.completedAt);break}}catch{continue;}}}finally{fs.closeSync(fd)}}catch{ /* Optional telemetry unavailable. Preserve the unknown state. */ }
+ try{const archive=json(path.join(root,folders.project,'data/message-archive.json'));project.activity=activitySummary(Object.values(archive.messages),'messages','sentAt');const times=Object.values(archive.dailySummaryRuns).map(x=>asTime(x.completedAt)).filter(Boolean);if(times.length)project.lastSuccessAt=Math.max(project.lastSuccessAt??0,maxOf(times));}catch{ /* Optional telemetry unavailable. Preserve the unknown state. */ }
+ readRuntime(project,path.join(root,folders.project),'com.fiora.project-progress-agent');
  const contract=initial('contract','com.fiora.contract-review-bot','queue');
- try{const dir=path.join(root,'合同审阅代码库/data/review-jobs');const jobs=fs.readdirSync(dir).filter(f=>f.endsWith('.json')).map(f=>json(path.join(dir,f)));const alerts=contractAlerts(jobs);if(alerts.length)contract.taskAlerts=alerts;contract.pending=jobs.filter(x=>['pending','running'].includes(x.status)).length;contract.attention=jobs.filter(x=>['failed','needs_review'].includes(x.status)).length;const times=jobs.filter(x=>x.status==='done').map(x=>asTime(x.updatedAt)).filter(Boolean);contract.lastSuccessAt=times.length?maxOf(times):null;contract.dataReadable=true;if(contract.attention&&contract.running)contract.health='attention';}catch{if(contract.running)contract.health='attention'}
- try{const rows=fs.readFileSync(path.join(root,'合同审阅代码库/data/records.jsonl'),'utf8').split('\n').filter(Boolean).map(x=>JSON.parse(x)).filter(x=>x.status==='summarized');contract.activity=activitySummary(rows,'reviews','createdAt');}catch{}
- readRuntime(contract,path.join(root,'合同审阅代码库'),'com.fiora.contract-review-bot');
+ try{const dir=path.join(root,folders.contract,'data/review-jobs');const jobs=fs.readdirSync(dir).filter(f=>f.endsWith('.json')).map(f=>json(path.join(dir,f)));const alerts=contractAlerts(jobs.filter(contractNeedsAttention));if(alerts.length)contract.taskAlerts=alerts;contract.pending=jobs.filter(x=>['pending','running'].includes(x.status)).length;contract.attention=jobs.filter(contractNeedsAttention).length;const times=jobs.filter(x=>x.status==='done'&&x.outcome==='delivered').map(x=>asTime(x.updatedAt)).filter(Boolean);contract.lastSuccessAt=times.length?maxOf(times):null;contract.dataReadable=true;if(contract.attention&&contract.running)contract.health='attention';}catch{if(contract.running)contract.health='attention'}
+ try{const rows=fs.readFileSync(path.join(root,folders.contract,'data/records.jsonl'),'utf8').split('\n').filter(Boolean).map(x=>JSON.parse(x));contract.activity=reviewActivity(rows);}catch{ /* Optional telemetry unavailable. Preserve the unknown state. */ }
+ readRuntime(contract,path.join(root,folders.contract),'com.fiora.contract-review-bot');
  const meeting=initial('meeting','com.fiora.meeting-minutes-agent','summary');
  try{
-  const dir=path.join(root,'meeting-minutes');
+  const dir=path.join(root,folders.meeting);
   const health=json(path.join(dir,'data/health.json'));
   const checked=asTime(health.checkedAt);
   if(!['private','group'].includes(health.deliveryMode)||!checked||Date.now()-checked>60000||checked>Date.now()+5000)throw Error('stale_mode');
   Object.assign(meeting,summarizeMeeting(json(path.join(dir,'data/state.json')),health.deliveryMode==='private'));
+  meeting.deliveryMode=health.deliveryMode;
   // Like project/contract: failures stay visible even if the runtime snapshot is stale.
   if(meeting.attention&&meeting.running)meeting.health='attention';
   readRuntime(meeting,dir,'com.fiora.meeting-minutes-agent');
  }catch{meeting.dataReadable=false;meeting.health=meeting.running?'attention':'down';}
  const resources=await collectResources();
- return clampCounts({observedAt:Date.now(),agents:[consumer,project,contract,meeting],...(resources?{resources}:{})});
+ const agents=[consumer,project,contract,meeting],observedAt=Date.now();
+ return clampCounts({observedAt,agents,...(resources?{resources}:{})});
+}
+export function checkLayout(){
+ if((process.env.AGENT_LAYOUT??'legacy')==='legacy')return;
+ if(!process.env.AGENT_ROOT||!path.isAbsolute(root))throw Error('absolute_agent_root_required');
+ for(const [id,dir] of Object.entries(ledgers)){
+  const location=path.join(root,dir);
+  if(!fs.statSync(location,{throwIfNoEntry:false})?.isDirectory())throw Error('missing_ledger_directory_'+id);
+  fs.accessSync(location,fs.constants.R_OK|fs.constants.X_OK);
+ }
 }
 export async function publish(config){
+ checkLayout();
  const u=new URL(config.url);if(u.origin!=='https://monitor.auspex-ai.cn'||u.pathname!=='/api/heartbeat'||u.search||u.hash||u.username||u.password)throw new Error('invalid_destination');
  const keyFile=path.join(path.dirname(fileURLToPath(import.meta.url)),'auspex-signing-key.pem');if(fs.statSync(keyFile).mode&0o077)throw new Error('config_permissions');const key=fs.readFileSync(keyFile);
  const packet=await collect();const body=JSON.stringify(packet);const signature=sign(null,Buffer.from('auspex-agent-monitor:v1\n'+body),key).toString('base64url');
@@ -128,6 +158,6 @@ export async function publish(config){
  return result;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
- if(process.argv.includes('--snapshot'))console.log(JSON.stringify(await collect()));
+ if(process.argv.includes('--snapshot')){checkLayout();console.log(JSON.stringify(await collect()));}
  else{try{const configFile=path.join(path.dirname(fileURLToPath(import.meta.url)),'private-config.json');const stat=fs.statSync(configFile);if(stat.mode&0o077)throw new Error('config_permissions');await publish(json(configFile));console.log(JSON.stringify({at:new Date().toISOString(),status:'uploaded'}));}catch(e){console.error(JSON.stringify({at:new Date().toISOString(),status:'failed',code:/^(upload_http_\d+|invalid_destination|missing_access|config_permissions|upload_not_accepted)$/.test(e.message)?e.message:'collector_error'}));process.exitCode=1}}
 }

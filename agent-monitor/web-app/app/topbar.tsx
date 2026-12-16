@@ -5,7 +5,7 @@ import {useEffect,useState} from 'react';
 import Brand from './components/brand';
 import {InlineLogout} from './components/motion-ui';
 import {useMonitor} from './monitor-provider';
-const routes=[['/','运行总览'],['/agents','全部 Agent'],['/access','接入与权限']];
+const routes=[['/','交付中心'],['/operations','运行总览'],['/agents','全部 Agent'],['/access','接入与权限']];
 export default function Topbar(){
   const pathname=usePathname(),{suffix}=useMonitor(),[theme,setTheme]=useState('system');
   useEffect(()=>setTheme(document.documentElement.dataset.theme??'system'),[]);

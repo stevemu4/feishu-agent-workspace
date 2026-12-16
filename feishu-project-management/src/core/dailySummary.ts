@@ -20,6 +20,7 @@ export interface DailySummaryResult {
 }
 
 export interface DailySummarizer {
+  readonly maxMessages?: number;
   summarize(input: {
     project: ProjectRecord;
     messages: ChatMessage[];

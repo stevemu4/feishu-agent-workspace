@@ -1,5 +1,5 @@
 import type {Usage} from '../shared/usage';
-import {usageAmount} from '../shared/usage';
+import {usageAmount,pricingCoverage} from '../shared/usage';
 import {coverageIssues} from '../shared/monitor-view';
 import type {Costs} from './monitor-provider';
 import type {AgentMeta} from './agent-card';
@@ -26,8 +26,8 @@ export default function CostTable({meta,costs}:{meta:AgentMeta[];costs:Costs}){
     <th scope="row">{m.name}</th>
     <td className="num" data-label="调用">{u?n(u.calls):'—'}</td>
     <td className="num" data-label="Token">{u?.details?`${n(u.details.inputTokens)} / ${n(u.details.outputTokens)}`:'—'}</td>
-    <td className="num amount" data-label="金额">{u?usageAmount(u):'—'}{u&&u.unpriced>0&&<small>{u.unpriced} 次未计价</small>}</td>
-    <td data-label="覆盖" className={warnings.length||!u?'warnText':''}>{!u?(costs.result?'还没有归档':'—'):warnings.length?warnings.join('；'):`已归档至 ${archive!.through.slice(5)}`}</td>
+    <td className="num amount" data-label="金额">{u?usageAmount(u):'—'}{u&&u.unpriced>0&&<small>已估 {n(u.calls-u.unpriced)} / {n(u.calls)}</small>}</td>
+    <td data-label="覆盖" className={warnings.length||!u||u.unpriced?'warnText':''}>{!u?(costs.result?'还没有归档':'—'):warnings.length?warnings.join('；'):`已归档至 ${archive!.through.slice(5)}`}</td>
    </tr>)}</tbody>
    <tfoot><tr>
     <th scope="row">合计</th>

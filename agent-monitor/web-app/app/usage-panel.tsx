@@ -1,6 +1,6 @@
 import type {Usage} from '../shared/usage';
 import type {UsageHistoryResult} from '../shared/usage-history-client';
-import {usageAmount} from '../shared/usage';
+import {usageAmount,pricingCoverage} from '../shared/usage';
 import {Disclosure} from './components/motion-ui';
 import {coverageIssues} from '../shared/monitor-view';
 type Range={from?:string|null;to?:string};
@@ -20,7 +20,7 @@ export default function UsagePanel({usage:u,kind,stale=false,archive,range,loadi
    <h4>API 费用</h4>
    {(stale||warnings.length>0)&&<span className="flag">{stale?'上次记录':'计量提示'}</span>}
   </div>
-  <p className="usageBig">{u.calls?usageAmount(u):'这段时间没有记录'}</p>
+  <p className="usageBig">{u.calls?u.unpriced===u.calls?'全部未计价':usageAmount(u):'这段时间没有记录'}</p>
   <p className="muted">{d?`${d.from} 至 ${d.to}`:''}</p>{archive&&<p className="muted">计量始于 {archive.availableFrom}，已归档到 {archive.through}</p>}
   {warnings.map(w=><p key={w} className="warnLine" role="status">{w}</p>)}
   <dl className="usageNums">
@@ -31,6 +31,7 @@ export default function UsagePanel({usage:u,kind,stale=false,archive,range,loadi
   </dl>
   {u.calls>0&&<div className="priced">
    <div className="pricedText"><span>已计价 {priced} / {u.calls}</span>{u.unpriced>0&&<span className="warnText">{u.unpriced} 次没有价格，不计入金额</span>}</div>
+   {u.unpriced>0&&<p className="warnText">{pricingCoverage(u)}</p>}
    <div className="track" aria-hidden="true"><i style={{width:priced/u.calls*100+'%'}}/></div>
   </div>}
   <Disclosure title="明细与统计口径" storeKey={kind+'.details'}>

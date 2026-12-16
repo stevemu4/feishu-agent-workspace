@@ -19,6 +19,7 @@ export function buildConfirmationCard(item: ConfirmationItem, canOperate: boolea
     return `- ${label}：${clean(fieldValue(item,key,item.baseline[key]))} → **${clean(fieldValue(item,key,item.proposed[key]))}**`;
   });
   markdown(changes.length?`**拟更新内容**\n${changes.join("\n")}\n参考值来自记录时的项目数据；确认时会核验飞书当前值。`:"**暂无拟写入字段**\n确认仅表示已知悉该事项，不修改项目表。需要改表时，请先修改草稿。");
+  if (item.target) markdown(`目标数据表 ${clean(item.target.tableId)} · 行 ${clean(item.target.recordId)}`);
   if (item.lastError) markdown(`**处理提示**\n${clean(item.lastError)}`);
   elements.push({tag:"hr"}); markdown("**原消息依据**");
   for (const evidence of item.evidence) markdown(`${clean(evidence.senderName||"群成员")} · ${clean(evidence.sentAt)}\n${clean(evidence.text.slice(0,750))}`);

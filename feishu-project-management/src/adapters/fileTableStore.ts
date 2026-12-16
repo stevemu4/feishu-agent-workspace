@@ -92,6 +92,10 @@ export class FileTableStore implements TableStore {
       const store = await this.read();
       if (store.projects[project.id]?.closure) throw new Error("该项目已结项，请重新查看项目管理。");
       if (project.closure && (project.active || store.chatProjectIndex[project.chatId] !== project.id)) throw new Error("项目绑定已变化。");
+      const boundId = store.chatProjectIndex[project.chatId];
+      if (project.active && boundId !== project.id && (boundId || store.projects[project.id])) {
+        throw new Error("项目绑定已变化，不能用旧记录覆盖当前项目。");
+      }
       store.projects[project.id] = structuredClone(project);
       if (project.active) {
         store.chatProjectIndex[project.chatId] = project.id;
@@ -105,7 +109,14 @@ export class FileTableStore implements TableStore {
   private async read(): Promise<StoreFile> {
     try {
       const text = await readFile(this.filePath, "utf8");
-      return JSON.parse(text) as StoreFile;
+      const data = JSON.parse(text) as StoreFile;
+      for (const project of Object.values(data.projects)) {
+        if (!project.collaboration && !project.boundAt && project.createdAt) {
+          // A legacy table has no recorded rebind timestamp. Creation is the earliest safe cutoff.
+          project.boundAt = project.createdAt;
+        }
+      }
+      return data;
     } catch (error) {
       const nodeError = error as NodeJS.ErrnoException;
       if (nodeError.code === "ENOENT") return structuredClone(EMPTY_STORE);

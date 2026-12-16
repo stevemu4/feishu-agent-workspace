@@ -28,8 +28,8 @@ export function diskUsage(stat){
 export async function collectResources(){
  if(process.platform!=='linux')return null;
  let cpu=null,memory=null,disk=null;
- try{const before=cpuCounters(fs.readFileSync('/proc/stat','utf8'));await delay(1000);cpu={cores:os.cpus().length,usedPercent:cpuPercent(before,cpuCounters(fs.readFileSync('/proc/stat','utf8'))),sampleSeconds:1};}catch{}
- try{memory=memoryUsage(fs.readFileSync('/proc/meminfo','utf8'));}catch{}
- try{disk=diskUsage(fs.statfsSync('/'));}catch{}
+ try{const before=cpuCounters(fs.readFileSync('/proc/stat','utf8'));await delay(1000);cpu={cores:os.cpus().length,usedPercent:cpuPercent(before,cpuCounters(fs.readFileSync('/proc/stat','utf8'))),sampleSeconds:1};}catch{cpu=null;}
+ try{memory=memoryUsage(fs.readFileSync('/proc/meminfo','utf8'));}catch{memory=null;}
+ try{disk=diskUsage(fs.statfsSync('/'));}catch{disk=null;}
  return {sampledAt:Date.now(),cpu,memory,disk};
 }

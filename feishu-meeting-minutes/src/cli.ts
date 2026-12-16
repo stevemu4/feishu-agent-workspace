@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { loadConfig, missingConfig } from './config.ts';
 import { createClient, FeishuGateway } from './feishu.ts';
+import { pausedInboxCount } from './delivery.ts';
 import { Store } from './store.ts';
 import { parseLink } from './links.ts';
 import { resolveReport } from './resolve.ts';
@@ -20,7 +21,9 @@ async function main() {
           allowedGroups: c.chats.length,
           operators: c.operators.length,
           weeklyBindings: Object.keys(state.bindings).length,
-          jobs: Object.values(state.jobs).reduce(
+          deliveryMode: c.privateReplyOnly ? 'private' : 'group',
+          pausedInbox: pausedInboxCount(state, c.privateReplyOnly),
+          jobs: Object.values(state.jobs).filter(j => !!j.privateReply === c.privateReplyOnly).reduce(
             (a, j) => ((a[j.status] = (a[j.status] || 0) + 1), a),
             {} as Record<string, number>,
           ),

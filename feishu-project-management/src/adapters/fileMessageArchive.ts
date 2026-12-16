@@ -31,6 +31,17 @@ export class FileMessageArchive implements MessageArchive {
     });
   }
 
+  async listByIds(chatId: string, ids: string[]): Promise<ChatMessage[]> {
+    return this.runExclusive(async () => {
+      const archive = await this.read();
+      return ids.map(id => {
+        const message = archive.messages[id];
+        if (!message || message.chatId !== chatId) throw new Error("未完成的日报消息无法核对，请检查归档。");
+        return structuredClone(message);
+      });
+    });
+  }
+
   async listByLocalDate(chatId: string, dateKey: string, timeZone: string): Promise<ChatMessage[]> {
     return this.runExclusive(async () => {
       const archive = await this.read();
@@ -47,8 +58,8 @@ export class FileMessageArchive implements MessageArchive {
       return Object.values(archive.messages)
         .filter((message) =>
           message.chatId === chatId &&
-          message.sentAt > afterExclusive &&
-          message.sentAt <= untilInclusive
+          Date.parse(message.sentAt) > Date.parse(afterExclusive) &&
+          Date.parse(message.sentAt) <= Date.parse(untilInclusive)
         )
         .sort((left, right) => left.sentAt.localeCompare(right.sentAt))
         .map((message) => structuredClone(message));
@@ -84,9 +95,14 @@ export class FileMessageArchive implements MessageArchive {
   async pruneMessagesBefore(cutoff: string): Promise<void> {
     await this.runExclusive(async () => {
       const archive = await this.read();
+      const latest = new Map<string, DailySummaryRun>();
+      for (const run of Object.values(archive.dailySummaryRuns)) {
+        if ((latest.get(run.chatId)?.completedAt ?? "") < run.completedAt) latest.set(run.chatId, run);
+      }
+      const pending = new Set([...latest.values()].flatMap(run => run.pendingIds ?? []));
       let changed = false;
       for (const [messageId, message] of Object.entries(archive.messages)) {
-        if (message.sentAt < cutoff) {
+        if (!pending.has(messageId) && Date.parse(message.sentAt) < Date.parse(cutoff)) {
           delete archive.messages[messageId];
           changed = true;
         }

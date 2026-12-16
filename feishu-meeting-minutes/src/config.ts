@@ -1,4 +1,3 @@
-import { applyOverrides } from './console/adapter-kit.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
@@ -20,7 +19,6 @@ export interface Config {
 export function loadConfig(root = process.cwd()): Config {
   const file = resolve(root, '.env');
   const own = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
-  applyOverrides('meeting',resolve(root,'data/console-config.json'));
   const env = { ...own, ...process.env };
   const modelFile = env.MODEL_ENV_FILE ? resolve(root, env.MODEL_ENV_FILE) : '';
   const shared = modelFile ? parseEnv(readFileSync(modelFile, 'utf8')) : {};

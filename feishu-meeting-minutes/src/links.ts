@@ -1,3 +1,4 @@
+import { isHandoffRequest } from './handoff.ts';
 import type { SourceRef } from './types.ts';
 export function parseLink(input: string): SourceRef | undefined {
   try {
@@ -70,13 +71,16 @@ export function parseEvent(event: any, privateTargetChatId?: string, privateRepl
   // Only verified mention keys are stripped; human free text is never parsed as an identity.
   for (const mention of m.mentions || []) if (typeof mention.key === 'string') text = text.replaceAll(mention.key, ' ');
   text = text.trim();
+  const handoff = isHandoffRequest(text);
+  // A pasted reference inside a draft must never trigger the normal link processor.
+  if (handoff && !privateReplyOnly) return;
   if (m.chat_type === 'p2p') {
     // Private submissions use an operator-configured group, never a target from text/model.
     // Administrative commands remain in the group where the binding is visible.
     const command = /^\/?(?:绑定周会|重新整理|帮助|状态)(?:\s|$)/.test(text);
     if (
       privateReplyOnly
-        ? !linksIn(text).length && !command
+        ? !handoff && !linksIn(text).length && !command
         : !linksIn(text).length || /^\/?(?:绑定周会|帮助|状态)(?:\s|$)/.test(text)
     )
       return;

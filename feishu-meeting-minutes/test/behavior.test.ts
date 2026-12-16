@@ -810,15 +810,137 @@ test('compact summaries retain unresolved owners and dates instead of borrowing 
   assert.doesNotMatch(text, /<at /);
 });
 
-test('console uses selected authorized context and verified private recipient without mutating group binding',async t=>{
- const s=setup(t),e=new Engine({...s.options,privateReplyOnly:true,messageFormat:'text'});
- const input={meeting:fixture().meeting.ref,weekly:fixture().weekly.ref,chatId:'c2',sourceChatId:'private_chat',actorId:'ou_operator',requestId:'test-console-0001'};
- assert.throws(()=>e.submitConsole(input),/未核验/);
- await e.accept(parseEvent(privateEvent(),'c1',true)!);await e.tick();
- const binding=JSON.stringify(s.store.state.bindings),count=s.gateway.sent.length;
- const id=e.submitConsole(input);assert.equal(e.submitConsole(input),id);assert.equal(s.store.state.jobs[id].chatId,'c2');
- const chats:string[]=[];s.gateway.members=async c=>{chats.push(c);return fixture().members;};await e.tick();
- assert.ok(chats.length>0&&chats.every(c=>c==='c2'));assert.equal(s.gateway.sent.length,count+1);assert.equal(s.gateway.sent.at(-1)?.chat,'private_chat');assert.equal(s.gateway.sent.at(-1)?.msgType,'text');assert.equal(JSON.stringify(s.store.state.bindings),binding);
- assert.throws(()=>e.submitConsole({...input,chatId:'outside',requestId:'test-console-0002'}),/未授权/);
- assert.throws(()=>e.submitConsole({...input,sourceChatId:'another_private',requestId:'test-console-0003'}),/未核验/);
+test('私聊状态只统计同参考群、同操作者且同来源会话的任务，群状态仍按全群统计', async t => {
+  const s = setup(t);
+  s.options.operators.push('ou_other');
+  s.store.state.bindings.c1.operators.push('ou_other');
+  const engine = new Engine({ ...s.options, privateReplyOnly: true });
+  const submit = async (id: string, text: string, actor: string, source: string) => {
+    const event = privateEvent(id, text, actor);
+    event.message.chat_id = source;
+    await engine.accept(parseEvent(event, 'c1', true)!);
+    await engine.tick();
+  };
+  s.gateway.throwAfterSend = true;
+  await submit('report', fixture().meeting.ref.url, 'ou_other', 'dm2');
+  s.gateway.throwAfterSend = false;
+  for (const [actor, source, expected] of [
+    ['ou_operator', 'dm1', 0],
+    ['ou_operator', 'dm2', 0],
+    ['ou_other', 'dm1', 0],
+    ['ou_other', 'dm2', 1],
+  ] as const) {
+    await submit('status-' + actor + source, '状态', actor, source);
+    const response = s.gateway.sent.at(-1)!;
+    assert.equal(response.chat, source);
+    assert.match(String(response.card.text), new RegExp('待核验 ' + expected));
+    assert.match(String(response.card.text), /本人私聊/);
+    assert.doesNotMatch(String(response.card.text), /群内|本群/);
+  }
+  await s.engine.accept({ ...s.event('group-report'), actorId: 'ou_other' });
+  await s.engine.tick();
+  await s.engine.accept(s.event('group-status', '状态'));
+  await s.engine.tick();
+  assert.match(JSON.stringify(s.gateway.sent.at(-1)?.card), /已完成 1.*待核验 0.*群内/);
+});
+
+test('私聊绑定与帮助解释参考群，单独重复发周会资料只回复一次，混合提交不多发提醒', async t => {
+  const s = setup(t);
+  const engine = new Engine({ ...s.options, privateReplyOnly: true });
+  const submit = async (id: string, text: string) => {
+    await engine.accept(parseEvent(privateEvent(id, text), 'c1', true)!);
+    await engine.tick();
+    return String(s.gateway.sent.at(-1)?.card.text);
+  };
+  const weekly = fixture().weekly.ref.url;
+  assert.match(await submit('bind', '绑定周会 ' + weekly), /本人私聊/);
+  assert.match(await submit('help', '帮助'), /参考群/);
+  assert.match(await submit('repeat', weekly), /周会参考资料.*本次纪要/);
+  await submit('repeat', weekly);
+  assert.equal(s.gateway.sent.length, 3);
+  assert.equal(s.gateway.reads, 1);
+  await submit('mixed', weekly + ' ' + fixture().meeting.ref.url);
+  await engine.tick();
+  assert.equal(s.gateway.sent.length, 4);
+  assert.ok(s.gateway.sent.every(m => m.chat === 'private_chat' && m.msgType === 'text'));
+  assert.equal(Object.values(s.store.state.jobs).filter(j => j.outcome === 'report').length, 1);
+});
+
+test('模式切换不把收件箱里的私聊消息投到群里，切回后只回复本人一次', async t => {
+  const s = setup(t);
+  const privateEngine = new Engine({ ...s.options, privateReplyOnly: true });
+  privateEngine.enqueue(parseEvent(privateEvent(), 'c1', true)!);
+  const group = new Engine({ ...s.options, store: new Store(s.dir), privateReplyOnly: false });
+  await group.tick();
+  assert.equal(s.gateway.reads, 0);
+  assert.equal(s.gateway.sent.length, 0);
+  assert.ok(group.o.store.state.inbox?.dm1);
+  const restored = new Engine({ ...s.options, store: new Store(s.dir), privateReplyOnly: true });
+  await restored.tick();
+  await restored.tick();
+  assert.deepEqual(s.gateway.sent.map(m => m.chat), ['private_chat']);
+});
+
+test('群模式私聊入口提交的工作暂停至恢复群模式，未知模式的旧私聊收件不猜测目标', async t => {
+  const s = setup(t);
+  s.engine.enqueue(parseEvent(privateEvent('queued'), 'c1')!);
+  s.store.state.inbox!.legacy = parseEvent(privateEvent('legacy'), 'c1')!;
+  s.store.save();
+  const privateEngine = new Engine({ ...s.options, store: new Store(s.dir), privateReplyOnly: true });
+  await privateEngine.tick();
+  assert.equal(s.gateway.sent.length, 0);
+  const restored = new Engine({ ...s.options, store: new Store(s.dir), privateReplyOnly: false });
+  await restored.tick();
+  assert.deepEqual(s.gateway.sent.map(m => m.chat), ['c1']);
+  assert.ok(restored.o.store.state.inbox?.legacy);
+});
+
+test('仅本人可请求会后移交模板，按输入生成单项草稿，不读纪要、不查成员、不转发', async t => {
+  const s = setup(t);
+  const engine = new Engine({ ...s.options, privateReplyOnly: true });
+  const calls: string[] = [];
+  s.gateway.members = async () => { calls.push('unexpected members'); return []; };
+  s.gateway.resolve = async ref => { calls.push('unexpected resolve'); return ref; };
+  engine.o.extract = async () => { calls.push('unexpected extract'); return parseExtraction(fixture().extraction); };
+  const submit = async (id: string, text: string, actor?: string) => {
+    const event = parseEvent(privateEvent(id, text, actor), 'c1', true)!;
+    assert.ok(event);
+    await engine.accept(event);
+    await engine.tick();
+    return String(s.gateway.sent.at(-1)?.card.text);
+  };
+  assert.match(await submit('empty', '移交模板'), /会后行动.*待确认/);
+  const draft = await submit('manual', '/移交模板 春见柑｜确认打样｜李明｜｜周会讨论');
+  assert.match(draft, /行动：确认打样\n执行人：李明\n计划日期：待确认/);
+  assert.match(draft, /未发群.*未写表/);
+  assert.doesNotMatch(draft, /http|ou_|oc_|<at/);
+  await submit('manual', '/移交模板 春见柑｜确认打样｜李明｜｜周会讨论');
+  await submit('other', '移交模板', 'ou_other');
+  assert.equal(s.gateway.sent.length, 2);
+  assert.ok(s.gateway.sent.every(m => m.chat === 'private_chat' && m.msgType === 'text'));
+  assert.ok(Object.values(s.store.state.jobs).every(j => j.outcome === 'notice'));
+  assert.equal(s.gateway.reads, 0);
+  assert.deepEqual(calls, []);
+});
+
+test('群模式拒绝移交命令，带私聊链接或错误日期的草稿不能触发纪要处理', async t => {
+  const s = setup(t);
+  const engine = new Engine({ ...s.options, privateReplyOnly: true });
+  const linked = '移交模板 项目|行动|同事|2027-01-19|' + fixture().meeting.ref.url;
+  const event = privateEvent('p', linked);
+  assert.equal(parseEvent(event, 'c1', false), undefined);
+  event.message.chat_type = 'group';
+  assert.equal(parseEvent(event, 'c1', false), undefined);
+  await s.engine.accept(s.event('group-direct', linked));
+  await s.engine.tick();
+  assert.equal(s.gateway.sent.length, 0);
+  for (const [id, input] of [['badlink',linked],['baddate','移交模板 项目|行动|同事|2027-02-29|周会']]) {
+    await engine.accept(parseEvent(privateEvent(id, input), 'c1', true)!);
+    await engine.tick();
+    const text = String(s.gateway.sent.at(-1)?.card.text);
+    assert.doesNotMatch(text, /http|2027-02-29|会后行动/);
+    assert.match(text, /请/);
+  }
+  assert.equal(s.gateway.sent.length, 2);
+  assert.equal(s.gateway.reads, 0);
 });

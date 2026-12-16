@@ -52,7 +52,7 @@ test("a daily run queued behind a project lock expires before reading history", 
   assert.equal(refreshes, 0); assert.equal(f.calls.sends, 0);
 });
 
-for (const stage of ["history", "model", "confirmations", "sync"] as const) {
+for (const stage of ["history", "model", "confirmations", "binding recheck"] as const) {
   test(`daily run stops after ${stage} resumes on the next day`, async () => {
     const f = dailyFixture();
     const wake = () => f.advance(22 * 60 * 60_000);
@@ -62,10 +62,16 @@ for (const stage of ["history", "model", "confirmations", "sync"] as const) {
       f.deps.summarizer.summarize = async () => { const result = await summarize(); wake(); return result; };
     }
     if (stage === "confirmations") f.deps.collectConfirmations = async () => { wake(); return 1; };
-    if (stage === "sync") f.deps.syncProject = async () => wake();
+    if (stage === "binding recheck") {
+      const get = f.deps.store.getProject;
+      f.deps.store.getProject = async () => {
+        if (f.calls.confirmations) wake();
+        return get();
+      };
+    }
     assert.equal((await f.runner.runDue(f.clock))[0].status, "expired");
     assert.equal(f.calls.sends, 0); assert.equal(f.calls.runs.length, 0);
-    if (stage !== "sync") assert.equal(f.calls.writes, 0);
+    assert.equal(f.calls.writes, 0);
     if (stage === "model") assert.equal(f.calls.confirmations, 0);
   });
 }

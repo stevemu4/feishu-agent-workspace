@@ -1,9 +1,11 @@
 'use client';
+import {monitorPath} from '../shared/navigation';
+import {fetchJSON} from '../shared/poll';
 import {createContext,useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {usePathname,useSearchParams} from 'next/navigation';
 import type {Packet,Sample} from '../shared/agent-monitor';
 import {beijingDay,type UsageHistoryResult} from '../shared/usage-history-client';
-import {selectionFor,snapshotState,PAGE_STALE_MS,type Selection} from '../shared/monitor-view';
+import {selectionFor,snapshotState,heartbeatState,selectionQuery,type Selection} from '../shared/monitor-view';
 
 type Snapshot={serverTime:number;receivedAt:number|null;freshness:string;packet:Packet|null;history:Sample[]};
 function usePolling<T>(url:string,interval:number,enabled=true) {
@@ -19,10 +21,7 @@ function usePolling<T>(url:string,interval:number,enabled=true) {
     setBusy(true);
     const task=(async()=>{
       try {
-        const response=await fetch(url,{cache:'no-store',signal:controller.signal,redirect:'error'});
-        if(response.status===401) window.location.assign('/login');
-        if(!response.ok) throw Error('request_failed');
-        const data:T=await response.json();
+        const data=await fetchJSON<T>(url,controller.signal,()=>window.location.assign('/login?next='+encodeURIComponent(monitorPath(location.pathname+location.search+location.hash))));
         if(controller.signal.aborted) return false;
         const at=Date.now();
         last.current={url,at};setRecord({url,data,at});setError(false);
@@ -51,21 +50,21 @@ function usePolling<T>(url:string,interval:number,enabled=true) {
       pending.current?.controller.abort();pending.current=null;
     };
   },[enabled,url,interval,refresh]);
-  return {result:record?.data??null,at:record?.at??0,busy,error,refresh};
+  return {result:record?.url===url?record.data:null,at:record?.url===url?record.at:0,busy,error,refresh};
 }
 function useMonitorData(){
   const pathname=usePathname(),params=useSearchParams();
   const selection=selectionFor(params,beijingDay());
   const query=new URLSearchParams(Object.entries(selection)).toString();
   const status=usePolling<Snapshot>('/api/status',30000);
-  const history=usePolling<UsageHistoryResult>('/api/usage?'+query,60000,pathname!=='/access');
+  const history=usePolling<UsageHistoryResult>('/api/usage?'+query,60000,pathname!=='/access'&&pathname!=='/');
   const setSelection=useCallback((next:Selection)=>{
     const url=new URL(window.location.href);
     for(const key of ['range','from','to']) url.searchParams.delete(key);
     for(const [key,value] of Object.entries(next)) url.searchParams.set(key,value);
     window.history.replaceState(null,'',url);
   },[]);
-  const suffix=selection.range==='7d'?'':'?'+query;
+  const suffix=selectionQuery(selection)?'?'+query:'';
   const costs={...history,selection,setSelection};
   return {status,costs,suffix};
 }
@@ -87,10 +86,11 @@ export function useSnapshotTime(data:Snapshot|null,loadedAt:number) {
   const state=snapshotState(data,loadedAt,Date.now());
   useEffect(()=>{
     if(!data || state.pageStale) return;
-    const timer=setTimeout(()=>setTick(n=>n+1),Math.max(1,Math.min(
-      PAGE_STALE_MS-(Date.now()-loadedAt),1800000-(state.now%1800000)
-    ))+1);
-    return ()=>clearTimeout(timer);
+    const delay=heartbeatState({...data,loadedAt,now:Date.now()}).nextChangeIn;
+    const wake=()=>setTick(n=>n+1);
+    const timer=setTimeout(wake,delay);
+    document.addEventListener('visibilitychange',wake);
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',wake);};
   },[data,loadedAt,state.pageStale,state.now,tick]);
   return state;
 }

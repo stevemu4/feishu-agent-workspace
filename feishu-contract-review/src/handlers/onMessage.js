@@ -1,6 +1,4 @@
 import { AsyncLimiter } from '../util/limiter.js';
-import { sendToPerson } from '../console/adapter.mjs';
-import { publicError } from '../console/adapter-kit.mjs';
 import { config } from '../config.js';
 import { downloadMessageFile } from '../feishu/files.js';
 import { readDocxDocument, readWikiDocument } from '../feishu/docs.js';
@@ -16,20 +14,20 @@ import { parseDocx } from '../parse/docx.js';
 import { parsePdf } from '../parse/pdf.js';
 import { saveSummaryRecord } from '../store/index.js';
 import { logger } from '../util/logger.js';
-import { CONTRACT_NAME_RE, isProbablyEmptyText, truncateText } from '../util/text.js';
+import {visibleText, withEvidence, describeCoverage} from '../util/coverage.js';
+import { CONTRACT_NAME_RE, isProbablyEmptyText } from '../util/text.js';
 import { ReviewQueue } from '../util/reviewQueue.js';
 import { getDocLinkCandidates, getExplicitContractTitle, getFileCandidate, isHelpRequest } from './messageContent.js';
 
 const llm = new DeepSeekProvider();
 let reviewQueue;
 const reviewLimiter = new AsyncLimiter(config.runtime.maxConcurrentReviews);
-const consoleResults = new Map();
 export function startReviewQueue() {
   reviewQueue ||= new ReviewQueue({
     directory: './data/review-jobs',
     concurrency: Math.max(1, Math.floor(Number(config.runtime.maxConcurrentReviews) || 2)),
     maxPending: 100,
-    handler: (event, job) => reviewLimiter.run(() => event.consoleInput ? handleConsole(event,job) : handleMessage(event, job)),
+    handler: (event, job) => reviewLimiter.run(() => event.consoleInput ? Promise.reject(Object.assign(Error('历史任务须人工核对'),{needsReview:true})) : handleMessage(event, job)),
     onError: (error, messageId) => logger.error({ err: error, messageId }, '合同任务保留待核验；不会无限重试')
   });
   reviewQueue.kick();
@@ -72,7 +70,7 @@ async function handleMessage(event, job) {
         content: buildCapabilityCard(),
         uuid: `${message.message_id}-capability`
       }, sendCardToChat);
-      return;
+      return {outcome:'help'};
     }
 
     target = await job.step('target', () => resolveTarget(message));
@@ -83,8 +81,9 @@ async function handleMessage(event, job) {
           content: buildCapabilityCard(),
           uuid: `${message.message_id}-capability`
         }, sendCardToChat);
+        return {outcome:'help'};
       }
-      return;
+      return {outcome:'ignored'};
     }
 
     const extracted = await job.step('extracted', () => readTargetContent(target, message));
@@ -102,17 +101,17 @@ async function handleMessage(event, job) {
         chatId: message.chat_id,
         content: buildSummaryCard({
           title: extracted.title,
-          items,
+          items, unparsed:true,
           notifyOpenIds: notifyOpenIdsForMessage(message)
         }),
         uuid: `${message.message_id}-scan`
       }, sendCardToChat);
-      await job.once('record', () => saveSummaryRecord({ ...recordBase, items, status: 'unparsed_scanned' }));
-      return;
+      const archive = await job.once('record', () => saveSummaryRecord({ ...recordBase, items, status: 'unparsed_scanned' }));
+      return {outcome:'unparsed',archive};
     }
 
-    const truncated = (extracted.content || '').length > config.runtime.maxContentChars;
     const summary = await job.step('summary', () => reviewExtracted(extracted));
+    requireCitations(summary);
     const finalTitle = extracted.title;
 
     await job.send('card', {
@@ -121,18 +120,19 @@ async function handleMessage(event, job) {
         title: finalTitle,
         items: summary.items,
         notifyOpenIds: notifyOpenIdsForMessage(message),
-        truncated
+        truncated: summary.truncated, coverage: summary.coverage
       }),
       uuid: `${message.message_id}-summary`
     }, sendCardToChat);
 
-    await job.once('record', () => saveSummaryRecord({
+    const archive = await job.once('record', () => saveSummaryRecord({
       ...recordBase,
       title: finalTitle,
       items: summary.items,
       status: 'summarized',
-      truncated
+      truncated: summary.truncated, coverage: summary.coverage
     }));
+    return {outcome:'delivered',archive};
   } catch (error) {
     if (error.needsReview) throw error;
     logger.error(
@@ -158,11 +158,14 @@ async function handleMessage(event, job) {
         publicFailureReason(error),
         message.message_id, job
       );
+      return {outcome:'failed_notified'};
     }
+    return {outcome:'failure'};
   }
 }
 
 function publicFailureReason(error) {
+  if (error?.publicMessage) return error.publicMessage;
   const message = String(error?.message || '');
   if (/\.doc 旧二进制格式|扫描件|无可提取文本|无阅读权限|文件超过大小限制/.test(message)) {
     return message.slice(0, 200);
@@ -326,49 +329,17 @@ async function notifyFailure(chatId, title, reason, messageId, job) {
   }
 }
 
-// Both Feishu and console share extraction, validation, provider and concurrency.
 export async function reviewExtracted(extracted) {
-  return extractSummaryWithRetry({title:extracted.title,content:truncateText(extracted.content,config.runtime.maxContentChars)});
+  const {content,coverage} = visibleText(extracted.content,config.runtime.maxContentChars);
+  const parsed = await extractSummaryWithRetry({title:extracted.title,content});
+  return withEvidence(parsed,extracted.content,coverage);
 }
-async function extractConsole(input) {
-  if (input.event) {
-    const target=await resolveTarget(input.event.message);
-    if(!target) publicError('原消息中没有可读取的合同');
-    return readTargetContent(target,input.event.message);
+
+function requireCitations(summary) {
+  // A pre-upgrade checkpoint may already have a pending outbound message.
+  if (!summary?.coverage || !summary.citations) throw Object.assign(Error('旧版摘要须人工核对'),{needsReview:true});
+  if (summary.citations.some(hits=>!hits.length)) {
+    const publicMessage='引文无法在已读正文定位，未发送摘要，请人工核对。'+describeCoverage(summary.coverage);
+    throw Object.assign(Error('invalid_citation'),{publicMessage});
   }
-  const buffer=Buffer.from(input.base64,'base64');
-  if(buffer.length>config.runtime.maxFileBytes) publicError('文件超过大小限制');
-  const parsed=input.filename.toLowerCase().endsWith('.pdf') ? await parsePdf(buffer) : await parseDocx(buffer);
-  return {title:input.filename,content:parsed.text,scannedOrEmpty:parsed.isScanned||isProbablyEmptyText(parsed.text)};
-}
-async function handleConsole(event,job) {
-  const input=event.consoleInput;
-  const extracted=await job.step('extracted',()=>extractConsole(input));
-  if(extracted.scannedOrEmpty) publicError('扫描件或无可提取文字，未调用模型或发送消息');
-  const summary=await job.step('summary',()=>reviewExtracted(extracted));
-  const content=buildSummaryCard({title:extracted.title,items:summary.items,notifyOpenIds:[]});
-  await job.send('card',{recipient:input.recipient,content,uuid:input.requestId},sendToPerson);
-  await job.once('record',()=>saveSummaryRecord({createdAt:new Date().toISOString(),sourceType:'console',title:extracted.title,items:summary.items,status:'summarized',messageId:event.message.message_id,chatId:''}));
-  consoleResults.set(event.message.message_id,{text:summary.items.join('\n\n'),title:extracted.title});
-}
-export async function reviewConsole(source,{preview,recipient,requestId,progress}) {
-  const input=source.event ? {event:source.event} : {filename:source.filename,base64:source.buffer.toString('base64')};
-  progress('读取文件',source.filename||'原飞书任务');
-  if(preview) return reviewLimiter.run(async()=>{
-    const extracted=await extractConsole(input);
-    if(extracted.scannedOrEmpty) publicError('扫描件或无可提取文字，未调用模型');
-    progress('模型提取','复用原有 DeepSeek 流程');
-    const summary=await reviewExtracted(extracted);progress('生成预览','没有发送或写入审阅记录');
-    return {text:summary.items.join('\n\n'),title:extracted.title};
-  });
-  const id='console-'+requestId, queue=startReviewQueue();
-  queue.enqueue({message:{message_id:id,chat_id:'console'},consoleInput:{...input,recipient,requestId}});
-  progress('审阅与投递','原持久化队列处理；断线不重复投递');
-  for(let n=0;n<900;n++){
-    const j=queue.jobs.get(id);
-    if(j?.status==='done'){const result=consoleResults.get(id)||{text:'审阅及发送已完成'};consoleResults.delete(id);return result;}
-    if(['failed','needs_review'].includes(j?.status))publicError('任务失败或投递待核验，请检查原审阅队列');
-    await new Promise(r=>setTimeout(r,1000));
-  }
-  publicError('任务仍在服务器处理，请稍后查看运行记录');
 }

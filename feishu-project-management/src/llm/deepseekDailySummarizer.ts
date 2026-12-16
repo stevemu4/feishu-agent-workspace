@@ -17,8 +17,11 @@ export class DeepSeekDailySummarizer implements DailySummarizer {
     this.config = config;
   }
 
+  get maxMessages(): number { return this.config.maxMessages; }
+
   async summarize(input: Parameters<DailySummarizer["summarize"]>[0]): Promise<DailySummaryResult> {
-    const messages = input.messages.slice(-this.config.maxMessages);
+    const messages = input.messages;
+    if (messages.length > this.maxMessages) throw new Error("日报输入超出单批上限，请先分批。");
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), Math.max(this.config.timeoutMs, 30_000));
 

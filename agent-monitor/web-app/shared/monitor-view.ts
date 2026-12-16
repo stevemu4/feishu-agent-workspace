@@ -3,8 +3,8 @@ export const labels:Record<string,string>={healthy:'运行正常',limited:'等�
 
 export const PAGE_STALE_MS = 90_000;
 export function snapshotState(data:{serverTime:number;receivedAt:number|null;freshness:string}|null, loadedAt:number, localNow:number) {
-  const pageStale = !!data && localNow-loadedAt >= PAGE_STALE_MS;
-  const expired = data?.freshness === 'stale';
+  const pageStale = !!data && localNow-loadedAt > PAGE_STALE_MS;
+  const expired = data?.freshness === 'stale' || (!!data && !pageStale && heartbeatState({...data,loadedAt,now:localNow}).reason==='collector');
   const now = data ? data.serverTime + (pageStale ? 0 : Math.max(0,localNow-loadedAt)) : 0;
   return {pageStale,expired,now};
 }
@@ -14,7 +14,7 @@ export function heartbeatLabel(hasData:boolean,hasHeartbeat:boolean,expired:bool
   if (pageStale) return expired ? '上次同步时心跳已过期' : '上次同步时心跳有效';
   return expired ? '心跳已过期' : '心跳有效';
 }
-export type VerdictInput={hasData:boolean;error:boolean;hasPacket:boolean;expired:boolean;pageStale?:boolean;agents:{name:string;status:string}[]};
+export type VerdictInput={hasData:boolean;error:boolean;hasPacket:boolean;expired:boolean;pageStale?:boolean;expiredReason?:'page'|'collector';syncedAt?:string;agents:{name:string;status:string}[]};
 export type Verdict={tone:'quiet'|'ok'|'wait'|'warn'|'bad';text:string};
 
 const GROUPS:[string[],string,Verdict['tone']][]=[
@@ -34,9 +34,10 @@ export type VerdictPartsInput=Omit<VerdictInput,'agents'>&{agents:{id?:string;na
 
 // "All good" only when every defined agent reports healthy. Anything else is named, so the sentence always
 // accounts for every agent (an old three-agent packet leaves meeting "missing", never silently "healthy").
-export function verdictParts({hasData,error,hasPacket,expired,pageStale,agents}:VerdictPartsInput):VerdictParts{
+export function verdictParts({hasData,error,hasPacket,expired,pageStale,expiredReason,syncedAt,agents}:VerdictPartsInput):VerdictParts{
  const plain=(tone:Verdict['tone'],text:string):VerdictParts=>({tone,segments:[{text}]});
  if(!hasData)return plain('quiet',error?'读不到运行状态。':'正在读取运行状态…');
+ if(expiredReason==='page'&&syncedAt)return plain('wait','页面和监控站的连接中断了，下面是 '+syncedAt+' 同步的记录。');
  if(pageStale)return plain(expired?'bad':'wait','页面超过 90 秒未同步，以下为上次记录。');
  if(!hasPacket)return plain('wait','还没收到服务器的第一次上报。');
  if(expired)return plain('bad','服务器心跳中断了，下面是最后一次收到的记录。');
@@ -95,8 +96,13 @@ export function alignDates(from:string,to:string,edited:'from'|'to',value:string
   if(edited==='from') return {from:day,to:day&&to<day?day:to};
   return {from:day&&from>day?day:from,to:day};
 }
-export function rangeLabel(range:{range:string;from?:string|null;to?:string}) {
-  if(range.range==='custom') return range.from?.slice(5)+' 至 '+range.to?.slice(5)+' 估算';
+export function rangeLabel(range:{range:string;from?:string|null;to?:string}|null) {
+  if(!range)return 'API 费用';
+  if(range.range==='custom'&&range.from&&range.to){
+    const cross=range.from.slice(0,4)!==range.to.slice(0,4);
+    const label=(d:string)=>d.split('-').slice(cross?0:1).map(Number).join('/');
+    return label(range.from)+(range.from===range.to?'':'–'+label(range.to))+' 估算';
+  }
   return range.range==='all'?'累计估算':range.range==='30d'?'近 30 天估算':'近 7 天估算';
 }
 export function coverageIssues(archive:(CoverageArchive & {usage?:{unpriced:number}})|null|undefined, range:{from?:string|null;to?:string}|null|undefined,error=false) {
@@ -109,4 +115,26 @@ export function relativeAge(ms:number) {
   if(s<5) return '刚刚收到';
   if(s<60) return s+' 秒前收到';
   return s<3600?Math.floor(s/60)+' 分钟前收到':Math.floor(s/3600)+' 小时前收到';
+}
+
+export function statusLevel(s:string){
+ if(s==='down'||s==='stale')return 'bad';
+ if(s==='attention')return 'warn';
+ return s==='healthy'?'ok':s==='loading'?'none':'wait';
+}
+export const parseSelection=selectionFor;
+export function selectionQuery(s:Selection){return s.range==='7d'?'':new URLSearchParams(Object.entries(s)).toString()}
+export function correctRange(from:string,to:string,today:string,edited:'from'|'to'){
+ return alignDates(from,to,edited,edited==='from'?from:to,today);
+}
+export function formatAge(ms:number){
+ const minutes=Math.floor(ms/60000);
+ return minutes<1?'刚刚':minutes<60?minutes+' 分钟前':Math.floor(minutes/60)+' 小时前';
+}
+export function heartbeatState({serverTime,receivedAt,loadedAt,now}:{serverTime:number;receivedAt:number|null;loadedAt:number;now:number}){
+ const elapsed=Math.max(0,now-loadedAt),time=serverTime+elapsed;
+ const page=PAGE_STALE_MS+1-elapsed, collector=receivedAt===null?Infinity:180001-(time-receivedAt);
+ const reason=collector<=0?'collector':page<=0?'page':null;
+ const nextChangeIn=Math.min(page>0?page:Infinity,collector>0?collector:Infinity,1800000-time%1800000);
+ return {expired:reason!==null,reason,nextChangeIn};
 }

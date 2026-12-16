@@ -6,7 +6,7 @@ import type { ChatMessage, ChatUser, ProjectRecord, TableStore } from "./types.t
 
 export interface ConfirmationScope { actorId: string; chatId: string; direct: boolean }
 export interface ConfirmationBackend {
-  apply(project: ProjectRecord, item: ConfirmationItem, patch: ConfirmationPatch): Promise<{ kind: "applied" | "conflict"; current?: ConfirmationPatch }>;
+  apply(project: ProjectRecord, item: ConfirmationItem, patch: ConfirmationPatch): Promise<{ kind: "applied" | "conflict"; current?: ConfirmationPatch; target?: ConfirmationItem["target"] }>;
 }
 export class ConfirmationCenter {
   readonly storage: FileConfirmationStore;
@@ -60,8 +60,9 @@ export class ConfirmationCenter {
     if (!project?.active) throw new Error("当前群未绑定有效项目。");
     const matched=project.milestones.filter(m=>source.text.includes(m.name));
     const candidate: ConfirmationCandidate={sourceMessageIds:[source.id],milestoneId:matched.length===1?matched[0].id:undefined,reason:"成员手动收录，请复核原消息后决定。",proposed:{}};
+    const item=makeConfirmation(project,candidate,[source],[],new Date().toISOString());
+    if (!item) throw new Error("请回复当前项目绑定后的群消息。");
     await this.collect(project,[candidate],[source]);
-    const item=makeConfirmation(project,candidate,[source],[],new Date().toISOString())!;
     return this.get(item.id,scope);
   }
   async edit(id: string, scope: ConfirmationScope, text: string): Promise<ConfirmationItem> {
@@ -72,7 +73,7 @@ export class ConfirmationCenter {
       if (fields.节点!==undefined) {
         const matched=project.milestones.filter(m=>m.name===fields.节点);
         if (matched.length!==1) throw new Error("节点名称必须唯一且与项目表完全一致。");
-        next.milestoneId=matched[0].id; next.milestoneName=matched[0].name; next.baseline=baselineFromMilestone(matched[0]);
+        next.milestoneId=matched[0].id; next.milestoneName=matched[0].name; next.baseline=baselineFromMilestone(matched[0]); delete next.target;
       }
       const members=fields.负责人 && fields.负责人!=="不改" ? await this.members(project.chatId) : [];
       for (const [label,key] of [["负责人","ownerId"],["开始日期","startDate"],["理论日期","plannedFinishAt"]] as const) {
@@ -97,7 +98,7 @@ export class ConfirmationCenter {
   }
   async decide(id: string, scope: ConfirmationScope, action: "confirm" | "defer" | "restore", revision?: number): Promise<ConfirmationItem> {
     const initial=await this.get(id,scope);
-    return this.serial(()=>withProjectMutation(initial.projectId,async()=>{
+    return this.serial(()=>withProjectMutation("group:"+initial.chatId,()=>withProjectMutation(initial.projectId,async()=>{
       const item=await this.get(id,scope), project=await this.authorize(item,scope,true);
       if (item.status==="confirmed") return item;
       if (revision===undefined || revision!==item.revision) throw new Error("版本已变化或未指定版本，请先 /待确认 查看 编号，再使用最新卡片或带版本号的指令。");
@@ -123,6 +124,7 @@ export class ConfirmationCenter {
         const result=Object.keys(patch).length ? await this.backend.apply(project,claimed,patch) : {kind:"applied" as const};
         if (result.kind==="conflict") return this.storage.change(state=>{
           const current=state.items[id]; current.status="pending"; current.baseline=result.current||{}; current.revision++;
+          if (result.target) current.target = result.target;
           delete current.approved; current.lastError="飞书当前值与卡片参考值不同，已刷新参考值，请复核后重新确认。";
           current.updatedAt=new Date().toISOString(); current.history.push({at:current.updatedAt,actorId:scope.actorId,action:"conflict"}); return current;
         });
@@ -149,7 +151,7 @@ export class ConfirmationCenter {
           current.updatedAt=new Date().toISOString(); return current;
         });
       }
-    }));
+    })));
   }
 }
 

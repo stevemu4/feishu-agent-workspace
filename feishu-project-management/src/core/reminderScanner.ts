@@ -1,4 +1,5 @@
 import { differenceInCalendarDays, hoursBetween, parseDateOnly } from "./dates.ts";
+import { validConfirmationDate } from "./confirmation.ts";
 import { isCollaborationGroup } from "./groupCollaboration.ts";
 import type { GroupNotifier, MilestoneRecord, ProjectRecord, ReminderEvent, ReminderPolicy, ReminderReason, TableStore } from "./types.ts";
 
@@ -47,7 +48,8 @@ export class ReminderScanner {
       let changed = false;
       for (const milestone of project.milestones) {
         const now = clock();
-        if (isMilestoneFinished(milestone)) continue;
+        if (isMilestoneFinished(milestone) || milestone.reminderSkipReason ||
+            !validConfirmationDate(milestone.plannedFinishAt) || milestone.plannedFinishAt.startsWith("2099")) continue;
         if (restoreResolvedBlock(project, milestone, now)) changed = true;
         const reason = pickReminderReason(project, milestone, now, this.policy);
         if (!reason) continue;
@@ -118,7 +120,7 @@ function restoreResolvedBlock(project: ProjectRecord, milestone: MilestoneRecord
 function hasUnfinishedDependencies(project: ProjectRecord, milestone: MilestoneRecord): boolean {
   return milestone.dependencyIds.some((dependencyId) => {
     const dependency = project.milestones.find((item) => item.id === dependencyId);
-    return dependency ? !isMilestoneFinished(dependency) : false;
+    return dependency && !dependency.reminderSkipReason ? !isMilestoneFinished(dependency) : false;
   });
 }
 
@@ -178,4 +180,24 @@ function reminderTarget(project: ProjectRecord, milestone: MilestoneRecord): str
 
 function mentionTargets(event: ReminderEvent): string[] {
   return event.escalatedTo ? [event.ownerId, event.escalatedTo] : [event.ownerId];
+}
+
+export function formatManualReminderResult(project: ProjectRecord | undefined, sent: number, targetName?: string): string {
+  const target = targetName ? `「${targetName}」` : "当前项目";
+  if (!project?.active) return `${target}没有有效绑定，请核对项目状态。`;
+  if (project.consoleRemindersPaused && !sent) return `${target}已暂停提醒，本次未发送催办。`;
+  const reasons = new Map<string, number>();
+  for (const node of project.milestones) {
+    if (isMilestoneFinished(node) && !node.reminderSkipReason) continue;
+    const reason = node.reminderSkipReason ||
+      (!node.ownerId || node.ownerId === "unknown_owner" ? "无唯一负责人" :
+        !validConfirmationDate(node.plannedFinishAt) || node.plannedFinishAt.startsWith("2099") ? "无有效理论日期" : undefined);
+    if (reason) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
+  const summary = sent ? `已扫描${target}，已在对应项目群发送 ${sent} 条催办。` : `已扫描${target}，本次未发送催办。`;
+  if (reasons.size) {
+    const details = [...reasons].map(([reason, count]) => `${count} 个节点（${reason}）`).join("，");
+    return `${summary}已跳过以下情况。\n${details}。请核对项目表。`;
+  }
+  return sent ? summary : summary + "其余节点未达到提醒条件或仍在提醒间隔内。";
 }
