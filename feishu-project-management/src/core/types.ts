@@ -143,6 +143,7 @@ export interface DailySummaryRun {
   coveredThrough?: string;
   messageCount: number;
   appliedUpdateCount: number;
+  progress?: ReturnType<typeof import("./retrospective.ts").progressSnapshot>;
   analyzedIds?: string[];
   pendingIds?: string[];
   confirmationCount?: number;
@@ -152,6 +153,7 @@ export interface DailySummaryRun {
 
 export interface MessageArchive {
   append(message: ChatMessage): Promise<void>;
+  listUnanalyzed?(chatId:string,after:string,until:string):Promise<ChatMessage[]>;
   listByIds?(chatId: string, ids: string[]): Promise<ChatMessage[]>;
   listByLocalDate(chatId: string, dateKey: string, timeZone: string): Promise<ChatMessage[]>;
   listAfter(chatId: string, afterExclusive: string, untilInclusive: string): Promise<ChatMessage[]>;

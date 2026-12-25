@@ -88,7 +88,7 @@ test('Feishu HTTP 400 from the real SDK is a definite failure, not an uncertain 
   assert.equal(status, 'retry_pending');
   assert.equal(job.sendingAt, null);
   assert.equal(job.error.status, 400);
-  assert.ok(job.nextAttemptAt - now > 5 * 60 * 60000, 'permanent 4xx waits 6h instead of 5 min');
+  assert.ok(job.nextAttemptAt - now === 5 * 60000, 'daily rejection retries inside delivery window');
 });
 
 test('network errors and 5xx stay uncertain', () => {

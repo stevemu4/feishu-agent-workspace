@@ -103,3 +103,17 @@ test("failed inference frees its slot and a queued project cannot start outside 
   assert.deepEqual(calls, ["failed","stalled"]);
   assert.deepEqual(result.map(r=>r.status), ["failed","expired","expired"]);
 });
+
+test("late arrivals cross the summary boundary exactly once even after a silent day",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"late-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const archive=new FileMessageArchive(join(dir,"archive.json")),store=new InMemoryTableStore();
+  await store.saveTemplate("t",[]);await store.createProjectFromTemplate({templateId:"t",projectName:"project",chatId:"group",ownerId:"pm"});
+  const seen:string[]=[];
+  const run=(day:string)=>new DailySummaryRunner({timeZone:"Asia/Shanghai",targetMinutes:0,retentionDays:7},{
+    store,archive,listMembers:async()=>[],notifier:{sendGroupMessage:async()=>{}},
+    summarizer:{async summarize({messages}){seen.push(...messages.map(x=>x.id));return {summary:"ok",updates:[]}}}
+  }).runDue(()=>new Date(day+"T10:30:00Z"));
+  const add=(id:string)=>archive.append({id,senderId:"pm",chatId:"group",text:id,sentAt:"2026-12-21T10:29:59Z"});
+  await add("first");await run("2026-12-21");await add("late");await add("/会后收录 T0123456789｜项目｜行动｜张三｜待确认");await run("2026-12-22");await run("2026-12-23");
+  assert.deepEqual(seen,["first","late"]);
+});

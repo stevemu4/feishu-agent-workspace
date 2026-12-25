@@ -290,6 +290,9 @@ async function handleReceiveMessage(event: any): Promise<void> {
       return;
     }
     const context = await loadReplyContext(message);
+    if (/^\/会后收录(?:\s|$)/.test(message.text.trim())) {
+      await confirmationController.handleText(message,isDirectChat(event));return;
+    }
     if (await collaborationController.handleText(message, isDirectChat(event))) return;
     const groupProject = !isDirectChat(event) ? await store.getProjectByChatId(message.chatId) : undefined;
     if (isCollaborationGroup(groupProject) && /(?:^|\s)\/待确认(?:\s|$)/.test(message.text)) {
@@ -844,7 +847,7 @@ async function backfillProjectMessagesForSummary(
 ): Promise<void> {
   const latestRun = await messageArchive.getLatestDailySummaryRun(project.chatId);
   let since = latestRun
-    ? new Date(latestRun.coveredThrough ?? latestRun.completedAt)
+    ? new Date(Date.parse(latestRun.coveredThrough ?? latestRun.completedAt)-36*3600000)
     : new Date(now.getTime() - 36 * 60 * 60_000);
   const boundAt = project.collaboration?.enabledAt || project.boundAt;
   if (boundAt && since.getTime() < Date.parse(boundAt)) {

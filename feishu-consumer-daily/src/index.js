@@ -21,7 +21,7 @@ import { readDeepseekPage } from './deepseek-reader.js';
 import { buildEvidencePrompt, parseSelection, renderEvidenceReport, filterSelection, validateSelection } from './evidence-editor.js';
 import { buildSummaryPrompt, parseSummary, validateSummary } from './daily-summary.js';
 import { dailyTiming, dailySchedule } from './daily-timing.js';
-import { atomicJson, JobLedger, jobId, processJob, dueReports, shiftDate, dailyDeliveryDeadline, expireDailyJobs } from './job-ledger.js';
+import { atomicJson, JobLedger, jobId, processJob, reconcileDailyJob, dueReports, shiftDate, dailyDeliveryDeadline, expireDailyJobs } from './job-ledger.js';
 import * as lark from '@larksuiteoapi/node-sdk';
 import { runCodexReport, runPrimaryWithFallback } from './codex-provider.js';
 import { classifySendError, readDeliveredDate, writeDeliveredDate } from './delivery-state.js';
@@ -2050,6 +2050,13 @@ if (process.argv[2] === '--preview-range') {
   if(!isValidDateRange(range))throw new Error('区间必须是真实日期且1至14天');
   console.log(await getRangeBrief(range.startDate,range.endDate,{refresh:process.argv.includes('--refresh')}));process.exit(0);
 }
+if (process.argv[2] === '--verify-daily') {
+  const [, , , date,outcome,messageId]=process.argv;
+  if(!env.dailyChatId || !isValidDateString(date))throw Error('请核对日期和日报群');
+  const id=jobId('daily',date,'chat_id',env.dailyChatId);
+  const result=reconcileDailyJob(deliveryLedger,id,{outcome,messageId,requestId:'verify-'+Date.now()});
+  console.log(date,result.status);process.exit(0);
+}
 if (process.argv[2] === '--status') {
   const jobs = Object.entries(deliveryLedger.load().jobs).map(([id, value]) => ({ kind: id.split(':')[0], date: id.split(':')[1], ...value }));
   console.log(JSON.stringify({ selfMediaEnabled: env.selfMediaEnabled, selfMediaScheduled: !!getSelfMediaRecipient(), dailyScheduled: !!schedule.time, dailyTime: schedule.time, dailyScheduleIssue: schedule.issue, nextScheduledAtBeijing: schedule.next, dailyCutoffHour: 12, dailyCatchupDays: 0, dailyDiscoveryProvider: env.dailyDiscoveryProvider, dailyDiscoveryModel: discoveryModel, dailyTotalTimeoutMs: dailyLimits.totalTimeoutMs, dailyPreGenerateMinutes: dailyLimits.leadMinutes, dailyDiscoveryFallback: env.dailyDiscoveryProvider === 'codex' && env.searchProvider === 'tavily' && env.searchApiKey ? 'tavily' : null, discoveryTimeoutMs, generationProvider: env.generationProvider, dailyModel: env.generationProvider === 'codex' ? env.dailyCodexModel : env.llmModel, otherModel: env.generationProvider === 'codex' ? env.codexModel : env.llmModel, primaryTimeoutMs, generationBudgetMs, importedHistoryCount: jobs.filter(j => j.imported).length, jobs: jobs.filter(j => !j.imported || j.date >= shiftDate(getCurrentBeijingDateString(), -3)).map(({kind,date,status,attempts,nextAttemptAt,deliveredAt,imported}) => ({kind,date,status,attempts,nextAttemptAt,deliveredAt,imported})) }, null, 2));
@@ -2224,13 +2231,13 @@ async function runManagedReport(kind, date) {
     send: (report, uuid) => sendReportToRecipient(recipient.type, recipient.id, report, date, uuid),
     onFailure: async (error, state) => {
       logEvent('report_job_failed', { kind, date, attempt: state.attempts, status: state.status, nextAttemptAt: state.nextAttemptAt, error: formatErrorForLog(error) });
-      if ((state.attempts >= 3 || state.status === 'needs_review') && !state.alertedAt) {
+      if ((state.attempts >= 3 || state.status === 'needs_review' || state.deliveryBlocked) && !state.alertedAt) {
         deliveryLedger.update(id, { alertedAt: Date.now() });
         try {
           const label = classifyReportFailure(error).label;
           await client.im.v1.message.create({ params: { receive_id_type: recipient.type }, data: {
             receive_id: recipient.id, msg_type: 'text', uuid: deliveryLedger.get(id).uuid + 'a',
-            content: JSON.stringify({ text: `${kind === 'daily' ? '消费日报' : '自媒体热点'}延迟：${date}\n${label}。${state.status === 'needs_review' ? '投递结果不确定，为避免重复已暂停重发，需要核对送达记录。' : kind === 'daily' ? '将在今天12:00前自动重试；超过截止时间将停止补发。' : '已保留任务，将自动重试；恢复后补发。'}` }),
+            content: JSON.stringify({ text: `${kind === 'daily' ? '消费日报' : '自媒体热点'}延迟：${date}\n${label}。${state.status === 'needs_review' ? '投递结果不确定，为避免重复已暂停重发，需要核对送达记录。' : kind === 'daily' ? (state.nextAttemptAt >= state.expiresAt ? '已无自动重试时间，请核对本期日报。' : '将在今天12:00前自动重试；超过截止时间将停止补发。') : '已保留任务，将自动重试；恢复后补发。'}` }),
           } });
         } catch (noticeError) { logEvent('delay_notice_failed', { kind, date, error: formatErrorForLog(noticeError) }); }
       }

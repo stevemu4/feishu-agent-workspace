@@ -1,7 +1,7 @@
 import { withProjectMutation } from "./projectMutationQueue.ts";
 import { assertTableProject } from "./groupCollaboration.ts";
 import { FileConfirmationStore } from "../adapters/fileConfirmationStore.ts";
-import { baselineFromMilestone, bindingKey, makeConfirmation, validConfirmationDate, type ConfirmationCandidate, type ConfirmationItem, type ConfirmationPatch } from "./confirmation.ts";
+import { fingerprint, baselineFromMilestone, bindingKey, makeConfirmation, validConfirmationDate, type ConfirmationCandidate, type ConfirmationItem, type ConfirmationPatch } from "./confirmation.ts";
 import type { ChatMessage, ChatUser, ProjectRecord, TableStore } from "./types.ts";
 
 export interface ConfirmationScope { actorId: string; chatId: string; direct: boolean }
@@ -53,6 +53,38 @@ export class ConfirmationCenter {
       for (const item of records) if (!state.items[item.id]) { state.items[item.id]=item; created++; }
       return created;
     });
+  }
+  // Explicit transfer only. The meeting assistant never gets project credentials or writes a table.
+  async fromMeeting(scope:ConfirmationScope,source:ChatMessage):Promise<ConfirmationItem>{
+    if(scope.direct || !scope.actorId || scope.chatId!==source.chatId || source.senderId!==scope.actorId)
+      throw Error("请在对应项目群收录会后待办。");
+    const project=await this.projects.getProjectByChatId(scope.chatId);
+    if(!project?.active)throw Error("当前群未绑定有效项目。");
+    assertTableProject(project);
+    const fields=source.text.trim().replace(/^\/会后收录\s+/,"").split(/[｜|]/).map(s=>s.trim());
+    const [code,name,action,owner,date]=fields;
+    if(fields.length!==5 || !/^T[0-9A-F]{10}$/.test(code)||!action||!owner||source.text.length>650||
+       /[<>@＠\r\n]|https?:|(?:ou|oc|on|om)_/i.test(source.text))
+      throw Error("请粘贴会议助手生成的单条收录指令。");
+    if(name!==project.name.trim())throw Error("项目名与本群不一致，请核对目标群和名称。");
+    if(date!=="待确认"&&!validConfirmationDate(date))throw Error("计划日期无效，请填写真实日期或待确认。");
+    const nodes=project.milestones.filter(m=>m.name.trim()&&action.includes(m.name));
+    const members=owner==="待确认"?[]:await this.members(scope.chatId);
+    const users=members.filter(m=>m.name===owner);
+    const candidate:ConfirmationCandidate={sourceMessageIds:[source.id],milestoneId:nodes.length===1?nodes[0].id:undefined,
+      proposed:{...(users.length===1?{ownerId:users[0].id}:{}),...(date!=="待确认"?{plannedFinishAt:date}:{})},
+      reason:"会后行动 "+code+" · "+action+"。群成员提交，须人工核对。"+(users.length!==1?"执行人未唯一匹配。":"")};
+    const item=makeConfirmation(project,candidate,[source],members,new Date().toISOString());
+    if(!item)throw Error("请在当前项目绑定后重新提交。");
+    item.id="Q"+fingerprint(item.binding+":meeting:"+source.senderId+":"+code).slice(0,12).toUpperCase();
+    const current=await this.projects.getProjectByChatId(scope.chatId);
+    if(!current?.active||bindingKey(current)!==item.binding)throw Error("项目绑定发生变化，请重新核对。");
+    await this.storage.change(state=>{
+      const previous=state.items[item.id];
+      if(previous&&previous.evidence[0]?.text!==source.text.slice(0,1200))throw Error("此编号已收录，内容有变化，请查看原草稿 "+item.id);
+      state.items[item.id]??=item;
+    });
+    return this.get(item.id,scope);
   }
   async capture(scope: ConfirmationScope, source: ChatMessage): Promise<ConfirmationItem> {
     if (scope.direct || source.chatId!==scope.chatId) throw new Error("请在对应项目群回复原消息，发送 /待确认 收录。");

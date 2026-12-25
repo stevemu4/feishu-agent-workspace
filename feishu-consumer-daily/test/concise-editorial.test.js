@@ -105,3 +105,23 @@ test('report editing repairs a promotional excerpt once while keeping already va
     assert.match(result.report,/20g/);
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('syndicated launches ignore punctuation, keep changed prices and release dates',()=>{
+  const a={brand:'品牌甲',action:'新品上新',fact:'品牌甲推出「新品苹果茶」，12月26日全国上市，售价19元。'};
+  const b={...a,fact:'品牌甲推出新品苹果茶，12月26日全国上市，售价19元'};
+  assert.equal(sameNews(a,b),true);
+  for(const fact of [b.fact.replace('19','29'),b.fact.replace('26日','27日')])assert.equal(sameNews(a,{...b,fact}),false);
+});
+test('coverage supplement targets watched brands and both launch actions',async()=>{
+  const {deepseekQueries,coverageGap}=await import('../src/deepseek-discovery.js');
+  const preferences={brands:['甲茶','乙茶'],preferredSources:[]};
+  const gap=coverageGap([{brand:'甲茶',action:'新品上新'}],preferences);
+  assert.deepEqual(gap.brands,['乙茶']);
+  const queries=deepseekQueries(date,{supplemental:true,preferences,gap});
+  assert.ok(queries.length<=4 && queries.some(q=>q.query.includes('乙茶')&&q.query.includes('联名')));
+});
+
+test('one article may launch distinct products with identical prices',()=>{
+  const base={url:'https://example.com/p',brand:'品牌',action:'上新',fact:'上新「桃子茶」售价19元'};
+  assert.equal(sameNews({...base,fact:'上新「苹果茶」售价19元'},base),false);
+});

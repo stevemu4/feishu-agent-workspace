@@ -27,7 +27,7 @@ export async function createSummaryRecord(record) {
         来源类型: record.sourceType,
         来源消息ID: record.messageId,
         来源群ID: record.chatId,
-        摘要: record.coverage ? resultText(record) : record.items.join('\n'),
+        摘要: (record.originalMessageId ? '原消息 '+record.originalMessageId+'\n' : '') + (record.coverage ? resultText(record) : record.items.join('\n')),
         条目数: record.items.length,
         状态: record.status
       }

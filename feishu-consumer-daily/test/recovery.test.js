@@ -211,6 +211,28 @@ test('send itself crossing noon distinguishes an unknown outcome from definite r
       throw Object.assign(Error('failed'),{definiteFailure});
     },onFailure:async()=>assert.fail('never send a late delay notice')});
     assert.equal(status,definiteFailure?'expired':'needs_review');
-    assert.equal(healthSnapshot({jobs:[ledger.get(id)]}).jobsNeedingAttention,definiteFailure?0:1);
+    assert.equal(healthSnapshot({jobs:[ledger.get(id)]}).jobsNeedingAttention,1);
   }
+});
+
+test('definite permission rejection can recover before noon without regenerating',async t=>{
+  const {ledger,id,advance}=fixture(t);
+  let attempts=0,generated=0;
+  const handlers={generate:async()=>{generated++;return 'draft'},send:async()=>{
+    if(!attempts++) throw Object.assign(Error('no access'),{status:403,definiteFailure:true});
+    return 'ok';
+  }};
+  await processJob(ledger,id,handlers);
+  assert.equal(ledger.get(id).deliveryBlocked,true);
+  advance(5*60000);
+  assert.equal(await processJob(ledger,id,handlers),'sent');
+  assert.equal(generated,1);
+  assert.equal(ledger.get(id).deliveryBlocked,false);
+});
+test('a late rejection stays visible after expiry and cannot be auto-sent',async t=>{
+  const {ledger,id,advance}=fixture(t);advance(119*60000);
+  await processJob(ledger,id,{generate:async()=>'draft',send:async()=>{throw Object.assign(Error(),{status:403,definiteFailure:true})}});
+  advance(60000);expireDailyJobs(ledger);
+  assert.equal(ledger.get(id).missed,true);
+  assert.equal(await processJob(ledger,id,{}),'expired');
 });

@@ -44,8 +44,13 @@ export function projectAlerts(entries, directory, now = Date.now()) {
   } catch { /* A missing index must not hide live retry alerts. */ }
   const projectId = key => key.slice(0,key.lastIndexOf(':'));
   const open = entries.filter(([key])=>!projects.get(projectId(key))?.closure);
+  const outside=new Map();
+  for(const [key,row] of open)if(row.reason==='bot_outside_chat'&&!row.delivery){
+    const id=projectId(key);
+    if(!outside.has(id)||outside.get(id)<key)outside.set(id,key);
+  }
   const attention = open.filter(([key,row])=>
-    (key.endsWith(':'+today) && (row.count >= 3 || row.reason==='bot_outside_chat')) || (row.delivery && now-row.delivery.startedAt >= 50*60000));
+    (outside.get(projectId(key))===key || (row.delivery && row.reason==='bot_outside_chat') || (key.endsWith(':'+today) && row.count >= 3 && row.reason!=='bot_outside_chat')) || (row.delivery && now-row.delivery.startedAt >= 50*60000));
   const result = {pending:open.filter(([key,row])=>key.endsWith(':'+today) && row.count<3 && row.reason!=='bot_outside_chat' && !(row.delivery && now-row.delivery.startedAt>=50*60000)).length,attention:attention.length};
   const history = [];
   for(const p of projects.values()){

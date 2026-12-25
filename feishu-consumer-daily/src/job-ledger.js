@@ -36,7 +36,7 @@ function stopDelivery(ledger, id, job, expiresAt) {
   const unknown = job.sendingAt || needsVerification(job);
   const status = unknown ? 'needs_review' : 'expired';
   ledger.update(id, {
-    status, expiresAt, nextAttemptAt: 0, autoRetryStoppedAt: ledger.now(),
+    status, expiresAt, missed: !unknown && job.kind === 'daily' && job.attempts > 0, nextAttemptAt: 0, autoRetryStoppedAt: ledger.now(),
     expiryReason: job.date && expiresAt === dailyDeliveryDeadline(job.date) ? 'daily_noon_cutoff' : 'delivery_deadline',
   });
   return status;
@@ -74,7 +74,7 @@ export function reconcileDailyJob(ledger, id, { outcome, messageId, requestId })
   if (!unlock) throw new ReviewError('任务处理中，稍后核验');
   try {
     const job = ledger.get(id);
-    if (job?.kind !== 'daily' || !needsVerification(job)) throw new ReviewError('任务不在待核验状态，请刷新');
+    if (job?.kind !== 'daily' || (!needsVerification(job) && !job.missed)) throw new ReviewError('任务不在待核验状态，请刷新');
     if (!['received','not_received'].includes(outcome)) throw new ReviewError('请明确选择核验结果');
     if (outcome === 'received' && !/^[A-Za-z0-9_-]{1,128}$/.test(messageId || '')) {
       throw new ReviewError('请填写飞书消息编号');
@@ -83,7 +83,7 @@ export function reconcileDailyJob(ledger, id, { outcome, messageId, requestId })
     const review = { outcome, requestId, checkedAt: ledger.now(), sendingAt: job.sendingAt || null };
     return ledger.update(id, {
       status: outcome === 'received' ? 'sent' : 'not_received',
-      messageId: messageId || null, nextAttemptAt: 0, sendingAt: null, review,
+      messageId: messageId || null, missed:false,deliveryBlocked:false,nextAttemptAt: 0, sendingAt: null, review,
     });
   } finally { unlock(); }
 }
@@ -184,6 +184,7 @@ export async function processJob(ledger, id, { generate, send, onFailure = () =>
       await onFailure({ stage: 'delivery_uncertain' }, ledger.get(id));
       return 'needs_review';
     }
+    const previousSend = state.sendingAt;
     ledger.update(id, { attempts: (state.attempts || 0) + 1, status: state.report ? 'ready' : 'generating' });
     try {
       if (!state.report) {
@@ -197,17 +198,18 @@ export async function processJob(ledger, id, { generate, send, onFailure = () =>
       state = ledger.update(id, { status: 'sending', sendingAt: state.sendingAt || now() });
       const messageId = await send(state.report, state.uuid);
       if (!messageId) throw new Error('飞书未返回 message_id，发送结果不确定');
-      ledger.update(id, { status: 'sent', messageId, deliveredAt: now(), error: null });
+      ledger.update(id, { status: 'sent', messageId, deliveredAt: now(), error: null, deliveryBlocked:false, missed:false });
       return 'sent';
     } catch (error) {
       state = ledger.get(id);
-      if (error.definiteFailure) state = ledger.update(id, { sendingAt: null });
+      if (error.definiteFailure && !previousSend) state = ledger.update(id, { sendingAt: null });
       const stopped = expireIfDue();
       if (stopped) return stopped;
       const permanent = [400, 401, 403, 432].includes(error.status);
       const delays = [5, 15, 30, 60, 120, 180, 240, 360];
-      const delayMs = state.sendingAt ? 5 * 60000 : Math.max(error.retryAfterMs || 0, (permanent ? 360 : delays[Math.min(state.attempts - 1, delays.length - 1)]) * 60000);
-      const next = ledger.update(id, { status: state.sendingAt ? 'delivery_uncertain' : 'retry_pending', nextAttemptAt: now() + delayMs, error: { stage: error.stage || (state.sendingAt ? 'delivery' : 'generation'), status: error.status, name: error.name } });
+      const deliveryBlocked = state.kind === 'daily' && !!error.definiteFailure && !state.sendingAt;
+      const delayMs = state.sendingAt ? 5 * 60000 : Math.max(error.retryAfterMs || 0, (permanent && !deliveryBlocked ? 360 : delays[Math.min(state.attempts - 1, delays.length - 1)]) * 60000);
+      const next = ledger.update(id, { status: state.sendingAt ? 'delivery_uncertain' : 'retry_pending', deliveryBlocked: deliveryBlocked || (state.kind==='daily' && now()+delayMs>=state.expiresAt), nextAttemptAt: now() + delayMs, error: { stage: error.stage || (state.sendingAt || error.definiteFailure ? 'delivery' : 'generation'), status: error.status, name: error.name } });
       await onFailure(error, next);
       return next.status;
     }

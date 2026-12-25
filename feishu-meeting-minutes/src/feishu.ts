@@ -240,12 +240,22 @@ export class FeishuGateway implements Gateway {
     uuid: string,
     msgType: 'interactive' | 'text' = 'interactive',
   ): Promise<string> {
-    const result = check(
-      await this.client.im.v1.message.create({
+    const result = await this.client.im.v1.message.create({
         params: { receive_id_type: 'chat_id' },
         data: { receive_id: chatId, msg_type: msgType, content: JSON.stringify(card), uuid },
-      }),
-    );
+      }).catch((error:unknown)=>{
+        const failure=feishuError(error);
+        if(failure.code==='permission')throw failure;
+        const code=(error as {response?:{data?:{code?:number}}})?.response?.data?.code;
+        if([230001,230002,230006].includes(Number(code)))throw new AgentError('rejected','消息发送被拒绝');
+        throw error;
+      });
+    if(result.code){
+      const error=feishuError(result);
+      if(error.code==='permission')throw error;
+      if([230001,230002,230006].includes(Number(result.code)))throw new AgentError('rejected','消息发送被拒绝');
+      throw error;
+    }
     if (!result.data?.message_id) throw new AgentError('uncertain', '飞书未返回消息编号，发送结果待核验。');
     return result.data.message_id;
   }

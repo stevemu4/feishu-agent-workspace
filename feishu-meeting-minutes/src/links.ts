@@ -1,3 +1,4 @@
+import {followupCommand} from './followup.ts';
 import { isHandoffRequest } from './handoff.ts';
 import type { SourceRef } from './types.ts';
 export function parseLink(input: string): SourceRef | undefined {
@@ -20,8 +21,8 @@ export function parseLink(input: string): SourceRef | undefined {
 }
 export function linksIn(text: string): SourceRef[] {
   const found = new Map<string, SourceRef>();
-  for (const match of text.matchAll(/https:\/\/[^\s<>"'，。！？；）)\]]+/g)) {
-    const ref = parseLink(match[0]);
+  for (const match of text.matchAll(/https:\/\/[^\s<>"'，。！？；）】》」』、【（《「『)\]]+/g)) {
+    const ref = parseLink(match[0].replace(/[.,;!]+$/,''));
     if (ref) found.set(sourceKey(ref), ref);
   }
   return [...found.values()];
@@ -30,6 +31,7 @@ export function sourceKey(ref: SourceRef): string {
   return `${ref.kind}:${ref.token}${ref.sheetId ? ':' + ref.sheetId : ''}`;
 }
 
+export const receiptCommand=/^\/?核验回执\s+([a-f0-9]{8})\s+(已收到|未收到)$/i;
 export interface Incoming {
   id: string;
   chatId: string;
@@ -77,11 +79,11 @@ export function parseEvent(event: any, privateTargetChatId?: string, privateRepl
   if (m.chat_type === 'p2p') {
     // Private submissions use an operator-configured group, never a target from text/model.
     // Administrative commands remain in the group where the binding is visible.
-    const command = /^\/?(?:绑定周会|重新整理|帮助|状态)(?:\s|$)/.test(text);
+    const command = receiptCommand.test(text) || followupCommand.test(text) || /^\/?(?:绑定周会|重新整理|帮助|状态)(?:\s|$)/.test(text);
     if (
       privateReplyOnly
         ? !handoff && !linksIn(text).length && !command
-        : !linksIn(text).length || /^\/?(?:绑定周会|帮助|状态)(?:\s|$)/.test(text)
+        : (!linksIn(text).length || followupCommand.test(text)) || /^\/?(?:绑定周会|帮助|状态)(?:\s|$)/.test(text)
     )
       return;
     return {

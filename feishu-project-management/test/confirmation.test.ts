@@ -248,3 +248,25 @@ test("manual capture and automatic collection both reject evidence before rebind
   const current = await center.capture(scope, { ...message, id: "fresh", sentAt: project.boundAt });
   assert.deepEqual(current.sourceMessageIds, ["fresh"]);
 });
+
+test('meeting handoff proposes only verified fields, deduplicates and never writes on capture',async t=>{
+  const f=await fixture(t);
+  const source={...message,senderId:scope.actorId,id:'handoff1',text:'/会后收录 T0123456789｜测试项目｜设计稿打样｜李四｜2026-09-19'};
+  await assert.rejects(f.center.fromMeeting({...scope,actorId:"other"},source));
+  const a=await f.center.fromMeeting(scope,source);
+  assert.deepEqual(a.proposed,{ownerId:'second',plannedFinishAt:'2026-09-19'});
+  assert.equal((await f.center.fromMeeting(scope,{...source,id:'duplicate'})).id,a.id);
+  assert.equal(a.milestoneId,'design');assert.equal(a.status,'pending');
+  await assert.rejects(f.center.fromMeeting({...scope,direct:true},source));
+  await assert.rejects(f.center.fromMeeting(scope,{...source,text:source.text.replace("测试项目","其他项目")}));
+  await assert.rejects(f.center.fromMeeting(scope,{...source,text:source.text.replace("09-19","02-31")}));
+  assert.equal(f.calls.length,0);
+});
+test('retrospective highlights owner switch and deadline slip without disclosing raw ids',async t=>{
+  const {progressSnapshot,retrospective}=await import('../src/core/retrospective.ts');
+  const f=await fixture(t),old=progressSnapshot(f.project);
+  const m=f.project.milestones[0];m.plannedFinishAt='2026-09-12';m.ownerId='second';
+  const text=retrospective(f.project,'2026-09-15',old,[{id:'member',name:'张三'},{id:'second',name:'李四'}]);
+  assert.match(text,/张三 → 李四/);assert.match(text,/延期/);assert.match(text,/逾期 3 天/);
+  assert.doesNotMatch(text,/second|member/);
+});

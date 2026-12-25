@@ -1,9 +1,10 @@
+import {attachTasks,followupCommand,handleFollowup} from './followup.ts';
 import { randomUUID } from 'node:crypto';
 import { AgentError, type Gateway, type Extraction, type Source, type Member, type Job } from './types.ts';
 import { handoffTemplate, isHandoffRequest } from './handoff.ts';
 import { acceptsInboxEntry } from './delivery.ts';
 import { Store } from './store.ts';
-import { linksIn, sourceKey, type Incoming } from './links.ts';
+import { linksIn, receiptCommand, sourceKey, type Incoming } from './links.ts';
 import { reportParts, textParts, plainReportParts, plainTextParts } from './cards.ts';
 import { resolveReport } from './resolve.ts';
 import { resolveBriefReport } from './brief.ts';
@@ -48,7 +49,7 @@ export class Engine {
     if (!this.allowed(event.actorId, event.chatId)) return;
     if (isHandoffRequest(event.text)) {
       if (!this.o.privateReplyOnly) return;
-    } else if (!linksIn(event.text).length && !/^\/?(绑定周会|重新整理|帮助|状态)(?:\s|$)/.test(event.text)) return;
+    } else if (!receiptCommand.test(event.text) && !followupCommand.test(event.text) && !linksIn(event.text).length && !/^\/?(绑定周会|重新整理|帮助|状态)(?:\s|$)/.test(event.text)) return;
     store.state.inbox![event.id] = { ...event, privateReply: !!this.o.privateReplyOnly };
     store.save();
   }
@@ -102,13 +103,35 @@ export class Engine {
     const refs = handoff ? [] : linksIn(e.text);
     const bind = /^\/?绑定周会(?:\s|$)/.test(e.text),
       again = /^\/?重新整理(?:\s|$)/.test(e.text);
-    if (!handoff && !refs.length && !bind && !again && !/^\/?(帮助|状态)$/.test(e.text)) return;
+    if (!receiptCommand.test(e.text) && !followupCommand.test(e.text) && !handoff && !refs.length && !bind && !again && !/^\/?(帮助|状态)$/.test(e.text)) return;
     try {
-      if (handoff) this.notice(e, handoffTemplate(e.text));
+      if (receiptCommand.test(e.text)) {
+        if(!this.o.privateReplyOnly)return;
+        const [,code,answer]=e.text.match(receiptCommand)!;
+        const matches=Object.values(store.state.jobs).filter(j=>j.privateReply && j.actorId===e.actorId &&
+          j.chatId===e.chatId && j.sourceChatId===e.sourceChatId && j.status==='uncertain' &&
+          j.id.startsWith(code.toLowerCase()) && j.outcome==='report');
+        const job=matches[0];
+        if(matches.length!==1 || job.parts.length!==1 || job.parts[0].state!=='uncertain' || job.bindingRevision!==binding?.revision)
+          throw new AgentError('review','请先发送「状态」核对编号。多段消息或绑定变更需由管理员逐条核验。');
+        const part=job.parts[0];
+        if(this.now()-(part.startedAt??job.createdAt)<10*60000)
+          throw new AgentError('review','请至少等待 10 分钟，先由助手自动核对历史回执。');
+        const received=answer==='已收到';
+        job.review={at:this.now(),eventId:e.id,received};
+        if(received){
+          part.state='sent';job.status='sent';job.completedAt=this.now();
+        } else {
+          job.status='failed';job.error='本人核验未收到，请重新整理';
+        }
+        this.notice(e,received?'已记录本人确认收到，未重发。':'已记录本人确认未收到。请核对后发送「重新整理 纪要链接」，不会自动重发。');
+      }
+      else if (followupCommand.test(e.text)) this.notice(e,handleFollowup(store.state,e,!!this.o.privateReplyOnly));
+      else if (handoff) this.notice(e, handoffTemplate(e.text));
       else if (/^\/?帮助$/.test(e.text))
         this.notice(
           e,
-          `${this.o.privateReplyOnly ? '当前为私聊模式，结果只回复本人私聊。参考群仅用于匹配周会资料和成员。发送「移交模板」可获取会后行动文字草稿，需本人另行交接。\n' : ''}绑定周会 <飞书文档或表格链接>：设置参考周会；直接发送纪要或妙记链接：整理结果；重新整理 <链接>：发送更新版；状态：查看待核验和失败任务。仅配置的操作人可触发。`,
+          `${this.o.privateReplyOnly ? '当前为私聊模式，结果只回复本人私聊。参考群仅用于匹配周会资料和成员。发送「移交模板」可获取会后行动文字草稿，需本人另行交接。\n' : ''}绑定周会 <飞书文档或表格链接>：设置参考周会；直接发送纪要或妙记链接：整理结果；重新整理 <链接>：发送更新版；状态：查看待核验和失败任务。会后待办：列出本人未关闭事项。完成待办 编号：标记完成。私聊可用「移交待办 编号」生成项目草稿。仅配置的操作人可触发。`,
         );
       else if (/^\/?状态$/.test(e.text)) {
         const jobs = Object.values(store.state.jobs).filter(
@@ -118,9 +141,11 @@ export class Engine {
             (!j.privateReply || (j.actorId === e.actorId && j.sourceChatId === e.sourceChatId)) &&
             j.ref.token !== 'notice',
         );
+        const review=this.o.privateReplyOnly?jobs.filter(j=>j.status==='uncertain' && j.outcome==='report').slice(0,12)
+          .map(j=>j.id.slice(0,8)+' · '+new Date(j.createdAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+' · '+j.parts.length+' 段'):[];
         this.notice(
           e,
-          `周会：${binding ? '已绑定' : '未绑定'}\n处理中 ${jobs.filter(j => !['sent', 'failed', 'uncertain'].includes(j.status)).length}；已完成 ${jobs.filter(j => j.status === 'sent').length}；待核验 ${jobs.filter(j => j.status === 'uncertain').length}；失败 ${jobs.filter(j => j.status === 'failed').length}。\n待核验任务不会自动重发，请先检查${this.o.privateReplyOnly ? '本人私聊' : '群内'}是否已收到。`,
+          `周会：${binding ? '已绑定' : '未绑定'}\n处理中 ${jobs.filter(j => !['sent', 'failed', 'uncertain'].includes(j.status)).length}；已完成 ${jobs.filter(j => j.status === 'sent').length}；待核验 ${jobs.filter(j => j.status === 'uncertain').length}；失败 ${jobs.filter(j => j.status === 'failed' && !j.resolvedAt).length}。\n待核验任务不会自动重发，请先检查${this.o.privateReplyOnly ? '本人私聊' : '群内'}是否已收到。`+(review.length?'\n'+review.join('\n')+'\n单段纪要发出 10 分钟后，核实本人私聊记录，再发送「核验回执 编号 已收到」或「核验回执 编号 未收到」。多段请联系管理员。':''),
         );
       } else if (bind) {
         if (refs.length !== 1 || refs[0].kind === 'minutes')
@@ -255,10 +280,11 @@ export class Engine {
             weekly,
             await gateway.members(j.chatId),
           );
+          const followup=attachTasks(store.state,j,report);
           j.parts =
             report.briefs || j.privateReply || this.o.messageFormat === 'text'
-              ? plainReportParts(report, j.updated, !j.privateReply)
-              : reportParts(report, j.updated);
+              ? plainReportParts(report, j.updated, !j.privateReply,followup)
+              : reportParts(report, j.updated,followup);
           j.status = 'ready';
           j.outcome = 'report';
           store.save();
@@ -279,6 +305,7 @@ export class Engine {
         if ((part.nextCheckAt || 0) > this.now()) return;
         try {
           const id = await gateway.findSent(delivery, part.marker, part.startedAt || j.createdAt);
+          if (j.review) return;
           if (id) {
             part.state = 'sent';
             part.messageId = id;
@@ -286,6 +313,7 @@ export class Engine {
             continue;
           }
         } catch {}
+        if (j.review) return;
         // Absence from history does not establish failed delivery. Never blind-retry.
         part.state = 'uncertain';
         part.checks = (part.checks || 0) + 1;
@@ -333,7 +361,16 @@ export class Engine {
         part.messageId = await gateway.send(delivery, part.card, part.uuid, part.msgType);
         part.state = 'sent';
         store.save();
-      } catch {
+      } catch (error) {
+        if(error instanceof AgentError && ['permission','rejected'].includes(error.code)){
+          part.state='ready';
+          j.deliveryRejected=true;
+          j.status='failed';
+          j.error=error.code==='permission'?'发送权限不足，恢复权限后请重新整理':'发送被明确拒绝，请核对后重新整理';
+          store.save();
+          this.o.onEvent?.('job_failed');
+          return;
+        }
         part.state = 'uncertain';
         part.nextCheckAt = this.now() + 60000;
         j.status = 'uncertain';
@@ -345,6 +382,13 @@ export class Engine {
     }
     j.status = j.outcome === 'error' ? 'failed' : 'sent';
     j.completedAt = this.now();
+    if(j.status==='sent' && j.outcome==='report') {
+      for(const old of Object.values(store.state.jobs)) {
+        if(old.key===j.key && old.actorId===j.actorId && old.sourceChatId===j.sourceChatId &&
+           old.bindingRevision===j.bindingRevision && old.status==='failed' && (old.deliveryRejected || old.review?.received===false) && !old.resolvedAt)
+          old.resolvedAt=j.completedAt;
+      }
+    }
     store.save();
     this.o.onEvent?.(j.outcome === 'error' ? 'job_failed' : 'job_sent');
   }

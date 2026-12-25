@@ -7,7 +7,7 @@ export function setDailySchedule(schedule) { daily = schedule; }
 const state={startedAt:Date.now(),wsReadyAt:null,wsConnected:false,schedulerAt:null,lastHeartbeatAt:null,heartbeatError:false};
 export function markHealth(kind,now=Date.now()) {if(kind==='ws'){state.wsReadyAt=now;state.wsConnected=true;}if(kind==='wsDisconnected')state.wsConnected=false;if(kind==='scheduler')state.schedulerAt=now;}
 export function healthSnapshot({now=Date.now(),jobs=[]}={}) {
-  const failed=jobs.filter(j=>needsVerification(j)||(!['sent','expired','not_received'].includes(j.status)&&j.attempts>=3));
+  const failed=jobs.filter(j=>j.missed||j.deliveryBlocked||needsVerification(j)||(!['sent','expired','not_received'].includes(j.status)&&j.attempts>=3));
   const ok=daily.valid && state.wsConnected && !!state.wsReadyAt && !!state.schedulerAt && now-state.schedulerAt<180000 && !failed.length;
   return {ok,dailyTime:daily.time,dailyScheduleIssue:daily.issue,startedAt:state.startedAt,uptimeSeconds:Math.floor((now-state.startedAt)/1000),schedulerAt:state.schedulerAt,wsReadyAt:state.wsReadyAt,wsConnected:state.wsConnected,connectionNote:'长连接状态由SDK事件及每15秒连接检查确认；持续断线3分钟自动重启恢复',jobsNeedingAttention:failed.length,lastHeartbeatAt:state.lastHeartbeatAt,heartbeatError:state.heartbeatError,externalMonitoringConfigured:!!process.env.HEALTH_HEARTBEAT_URL};
 }

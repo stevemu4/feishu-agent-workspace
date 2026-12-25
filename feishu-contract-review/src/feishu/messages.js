@@ -51,7 +51,7 @@ function notifyLine(notifyOpenIds) {
   return ats + '  **请审阅合同摘要。**';
 }
 
-export function buildSummaryCard({ title, items, notifyOpenIds, truncated = false, coverage, unparsed = false }) {
+export function buildSummaryCard({ title, items, notifyOpenIds, truncated = false, coverage, checks, unparsed = false }) {
   const elements = [
     {
       tag: 'div',
@@ -93,6 +93,7 @@ export function buildSummaryCard({ title, items, notifyOpenIds, truncated = fals
   if (coverage) {
     elements.push({ tag:'div', text:larkMd(describeCoverage(coverage)+'\n引文仅校验文字位置，结论请人工复核。') });
   }
+  if(checks) elements.push({ tag:'div', text:plainText(checks) });
   items.forEach((item, index) => {
     elements.push({
       tag: 'div',
@@ -155,7 +156,7 @@ export function buildCapabilityCard() {
       },
       {
         tag: 'div',
-        text: larkMd('**怎么使用**\n直接发送文件名包含“合同”或“协议”的 **PDF / DOCX** 文件，或发送标题包含“合同”或“协议”的 **飞书云文档 / 知识库链接**，并确保机器人有阅读权限。可在私聊或已授权的群内使用。\n\n**暂不支持**\n旧版 .doc 文件、扫描件或图片识别；不修改、编辑或审批合同原文。\n\n发送 **帮助**、**/帮助**、**help** 或 **/help** 可再次查看本说明。')
+        text: larkMd('**怎么使用**\n直接发送文件名包含“合同”或“协议”的 **PDF / DOCX** 文件，或发送标题包含“合同”或“协议”的 **飞书云文档 / 知识库链接**，并确保机器人有阅读权限。一次最多 6 个不同链接，分别审阅。普通文字发送「版本对比 旧版链接 新版链接」可检查两份合同的文本差异。可在私聊或已授权的群内使用。\n\n**暂不支持**\n旧版 .doc 文件、扫描件或图片识别；不修改、编辑或审批合同原文。\n\n发送 **帮助**、**/帮助**、**help** 或 **/help** 可再次查看本说明。')
       }
     ]
   });
@@ -212,4 +213,9 @@ function sleep(ms) {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+export function plainCard(title,text) {
+  return JSON.stringify({config:{wide_screen_mode:true},header:{template:'blue',title:plainText(title)},
+    elements:[{tag:'div',text:plainText(text)}]});
 }

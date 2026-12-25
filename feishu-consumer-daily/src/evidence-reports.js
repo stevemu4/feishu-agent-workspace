@@ -1,3 +1,4 @@
+import {coverageGap} from './deepseek-discovery.js';
 import {contentWritesAllowed,withoutContentWrites} from './content-context.js';
 import {createDiscoveryTrace} from './discovery-trace.js';
 import fs from 'node:fs';
@@ -63,25 +64,48 @@ export class EvidenceReports {
       for (const item of items) decisions.set(item.sourceId,{status:'selected'});
       trace('edit_decisions',{items:evidence.map(e=>({sourceId:e.id,...(decisions.get(e.id)||{status:'not_selected_by_editor'})}))});
     };
-    const gather=async(supplemental,missing=[])=>{
+    const gather=async(supplemental,missing=[],gap)=>{
       trace('pass',{supplemental,missing});
-      const discovery=await this.discover(endDate,{trace,startDate,preferences,supplemental,missing,excludeUrls:evidence.map(e=>e.url)});
+      const discovery=await this.discover(endDate,{trace,startDate,preferences,supplemental,missing,gap,excludeUrls:evidence.map(e=>e.url)});
       const added=await this.collect(discovery.context,endDate,{trace,startDate,allowEmpty:true,refresh:refresh || endDate>=beijingDate(this.now())});
       const known=new Set(evidence.map(e=>e.url));const unique=added.filter(e=>!known.has(e.url));
-      evidence=prioritizeEvidence([...evidence,...unique],preferences).slice(0,48);
+      const ids=new Set(evidence.map(e=>e.id));
+      for(const row of unique) {
+        let n=ids.size+1;
+        while(ids.has(row.id))row.id='E'+n++;
+        ids.add(row.id);
+      }
+      const keep=new Set(items.map(i=>i.sourceId));
+      evidence=prioritizeEvidence([...evidence,...unique],preferences)
+        .sort((a,b)=>Number(keep.has(b.id))-Number(keep.has(a.id))).slice(0,48);
       this.log(supplemental?'supplement_collected':'primary_collected',{startDate,endDate,candidates:discovery.candidates?.length,added:unique.length,evidence:evidence.length});
       return unique.length;
     };
     await gather(false);await select();
     const missing=['tea','fmcg'].filter(c=>!items.some(i=>i.category===c));
-    if(items.length<6 || missing.length) {
+    const gap=coverageGap(items,preferences);
+    const needsFocus=!isRange && (gap.brands.length || gap.topics.length);
+    if(items.length<6 || missing.length || needsFocus) {
       supplemented=true;
-      const previous={selection,items,rejected,duplicates};
-      try { const added=await gather(true,missing);if(added)await select(); }
+      const previous={selection,items,rejected,duplicates,evidence};
+      try { const added=await gather(true,missing,gap);
+        if(added) {
+          await select();
+          // A second pass must never drop an already verified item.
+          if(previous.items.some(old=>!items.some(i=>i.sourceId===old.sourceId))) {
+            const extra=selection?.items?.filter(i=>!previous.items.some(old=>old.sourceId===i.sourceId))||[];
+            selection=structuredClone(previous.selection);items=previous.items;
+            for(const item of extra) {
+              const next={...selection,items:[...selection.items,item]};
+              try { const checked=validateSelection(next,evidence,endDate,opts);items=checked.items;selection=next; }
+              catch { /* duplicate, category or length cap */ }
+            }
+          }
+        } }
       catch(error) {
         taskSignal()?.throwIfAborted();
         if(!previous.items.length)throw error;
-        ({selection,items,rejected,duplicates}=previous);supplementError=true;
+        ({selection,items,rejected,duplicates,evidence}=previous);supplementError=true;
         this.log('supplement_failed_preserved_verified_items',{stage:error.stage||'generation'});
       }
     }

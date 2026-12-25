@@ -1,29 +1,13 @@
 import { getClient } from './client.js';
 import { normalizeText } from '../util/text.js';
 
-const DOCX_LINK_RE = /https?:\/\/[^\s"'<>]*(?:feishu|larksuite)\.cn\/docx\/([A-Za-z0-9]+)/gi;
-const WIKI_LINK_RE = /https?:\/\/[^\s"'<>]*(?:feishu|larksuite)\.cn\/wiki\/([A-Za-z0-9]+)/gi;
-
+// Match in the sender's order, including a wiki followed by a docx.
 export function extractFeishuDocLinks(text) {
-  const links = [];
-  const seen = new Set();
-
-  for (const match of text.matchAll(DOCX_LINK_RE)) {
-    const key = `docx:${match[1]}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      links.push({ type: 'docx', token: match[1], url: match[0] });
-    }
+  const links=[],seen=new Set();
+  for(const m of text.matchAll(/https?:\/\/(?:[a-z0-9-]+\.)*(?:feishu|larksuite)\.cn\/(docx|wiki)\/([a-z0-9]+)/gi)){
+    const type=m[1].toLowerCase(),token=m[2],key=type+':'+token;
+    if(!seen.has(key)){seen.add(key);links.push({type,token,url:m[0]});}
   }
-
-  for (const match of text.matchAll(WIKI_LINK_RE)) {
-    const key = `wiki:${match[1]}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      links.push({ type: 'wiki', token: match[1], url: match[0] });
-    }
-  }
-
   return links;
 }
 

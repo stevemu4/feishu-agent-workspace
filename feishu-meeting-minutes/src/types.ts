@@ -95,6 +95,7 @@ export interface Part {
   nextCheckAt?: number;
 }
 export interface Job {
+  followups?: import('./followup.ts').Followup[];
   id: string;
   chatId: string;
   actorId: string;
@@ -110,6 +111,9 @@ export interface Job {
   createdAt: number;
   completedAt?: number;
   nextAt: number;
+  review?: {at:number; eventId:string; received:boolean};
+  deliveryRejected?: boolean;
+  resolvedAt?: number;
   status: 'queued' | 'processing' | 'waiting' | 'ready' | 'sending' | 'uncertain' | 'sent' | 'failed';
   error?: string;
   outcome?: 'report' | 'error' | 'notice';

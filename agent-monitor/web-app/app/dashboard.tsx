@@ -84,7 +84,7 @@ export default function Dashboard({view='overview'}:{view?:'overview'|'agents'|'
       </div>}
       {pageStale&&!access&&<p className="verdictHint">最近同步 {stamp(data?.serverTime)} · 可手动刷新。</p>}
       {expired&&!pageStale&&!access&&<p className="verdictHint">请检查服务器网络及采集器最近一次上报。</p>}
-      <Fold open={status.error}><div className="alert" role={status.error?'alert':undefined}>{data?'状态刷新失败，目前显示上次记录。':'暂时读不到运行状态。'} <button className="linkBtn" onClick={()=>void status.refresh()}>重试</button></div></Fold>
+      <Fold open={status.error}>{status.error&&<div className="alert" role="alert">{data?'状态刷新失败，目前显示上次记录。':'暂时读不到运行状态。'} <button className="linkBtn" onClick={()=>void status.refresh()}>重试</button></div>}</Fold>
     </section>
     {access?<AccessPanel label={pulse} tone={expired?'bad':data?.receivedAt&&!pageStale?'ok':''} syncedAt={stamp(data?.serverTime)} pageStale={pageStale} receivedAt={stamp(data?.receivedAt)} agents={META.map(m=>({name:m.name,readable:all?.find(a=>a.id===m.id)?.dataReadable??null}))}/>:<>
       {!detail&&<ResourcePanel resources={data?.packet?.resources} stale={expired} pageStale={pageStale} error={status.error} loading={!data&&!status.error}/>}

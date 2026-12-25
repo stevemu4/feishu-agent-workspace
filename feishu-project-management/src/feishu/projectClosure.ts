@@ -1,3 +1,4 @@
+import {retrospective} from "../core/retrospective.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { bindingKey } from "../core/confirmation.ts";
@@ -17,7 +18,7 @@ export function snapshotRetryAlerts(file: string, projectId: string, now: number
     const cut = key.lastIndexOf(":");
     if (key.slice(0, cut) !== projectId) continue;
     const date = key.slice(cut + 1);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && (row.count >= 3 || (row.delivery && now-row.delivery.startedAt >= 50*60_000))) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && (row.reason==="bot_outside_chat" || row.count >= 3 || (row.delivery && now-row.delivery.startedAt >= 50*60_000))) {
       alerts.push({date, reason:row.delivery ? "delivery_unconfirmed" : row.reason === "bot_outside_chat" ? "bot_outside_chat" : "retry_exhausted"});
     }
   }
@@ -107,6 +108,6 @@ export class ProjectClosure {
     const identity="项目："+result.name+"\n项目群："+(result.groupName||"群名未记录");
     if(action.kind==="choose") return this.card(session.chat,session.actor,"确认项目结项",[{tag:"div",text:plain(identity+"\n确认后将停止本项目的日报、节点催办和群内 @ 待回应提醒，保留项目表与已有记录。此前的日报告警将归入历史。")}],
       [{label:"确认结项",action:{kind:"confirm",target}},{label:"取消",action:{kind:"cancel"}}]);
-    await this.card(session.chat,session.actor,"项目已结项",[{tag:"div",text:plain(identity+"\n已停止本项目的日报和催办。项目表与历史记录已保留。")}],[]);
+    await this.card(session.chat,session.actor,"项目已结项",[{tag:"div",text:plain(identity+"\n已停止本项目的日报和催办。项目表与历史记录已保留。\n"+retrospective(result,new Date(Date.now()+8*3600000).toISOString().slice(0,10)))}],[]);
   }
 }

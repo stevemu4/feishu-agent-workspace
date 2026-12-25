@@ -5,7 +5,7 @@ export function newsFromReport(report) {
   for(const line of String(report).split('\n')) {
     if(line.includes('📦'))category='fmcg';
     const m=line.match(/^[①②③④⑤⑥⑦⑧⑨⑩⑪⑫]\s*【([^】]+)】([^：]+)：(.+?)｜\s*\[来源\]\((https?:\/\/[^)]+)\)/);
-    if(m)items.push({brand:m[1],action:m[2],fact:m[3].replace(/^\d{4}-\d{2}-\d{2}报道，/,''),url:m[4],category});
+    if(m)items.push({brand:m[1],action:m[2],fact:m[3].replace(/^\d{4}-\d{2}-\d{2}(?:报道|活动)，/,''),url:m[4],category});
   }
   return items;
 }
@@ -14,6 +14,15 @@ const numbers = s=>[...new Set(String(s).replace(/(?:20\d{2}年)?\d{1,2}月\d{1,
 export function sameNews(a,b) {
   // A shorter extract of the same article is still the delivered event. New
   // numeric facts (for example a changed price) continue through the old gate.
+  const dates = text => String(text).match(/(?:20\d{2}年)?\d{1,2}月\d{1,2}日/g) || [];
+  const left=dates(a.fact),right=dates(b.fact);
+  if(left.length && right.length && left.join()!==right.join()) return false;
+  const products = text => [...String(text).matchAll(/[「“《]([^」”》]{2,30})[」”》]/gu)].map(m=>m[1]);
+  const offered=products(a.fact),prior=products(b.fact);
+  if(prior.length && offered.some(product=>!prior.includes(product)))return false;
+  const normalized = value => String(value).normalize('NFKC').replace(/[\s，,。!！、；;「」“”‘’"《》]/gu,'');
+  if (a.action===b.action && normalized(a.brand)===normalized(b.brand)
+      && normalized(a.fact).length>=10 && normalized(a.fact)===normalized(b.fact)) return true;
   const aUrl=a.source?.url||a.url, bUrl=b.source?.url||b.url;
   const relatedBrand=a.brand&&b.brand&&(a.brand.includes(b.brand)||b.brand.includes(a.brand));
   if(aUrl && aUrl===bUrl && relatedBrand && a.action===b.action) {

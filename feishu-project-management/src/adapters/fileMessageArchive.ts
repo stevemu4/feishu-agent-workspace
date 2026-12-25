@@ -31,6 +31,21 @@ export class FileMessageArchive implements MessageArchive {
     });
   }
 
+  async listUnanalyzed(chatId:string,after:string,until:string):Promise<ChatMessage[]> {
+    return this.runExclusive(async()=>{
+      const archive=await this.read(), seen=new Set<string>();
+      let lower=Date.parse(after);
+      for(const run of Object.values(archive.dailySummaryRuns)){
+        if(run.chatId!==chatId)continue;
+        // Never replay legacy reports for which individual IDs are unknown.
+        if(!run.analyzedIds && run.messageCount>0)lower=Math.max(lower,Date.parse(run.coveredThrough||run.completedAt));
+        for(const id of run.analyzedIds||[])seen.add(id);
+      }
+      return Object.values(archive.messages).filter(m=>m.chatId===chatId&&!seen.has(m.id)&&
+        Date.parse(m.sentAt)>lower&&Date.parse(m.sentAt)<=Date.parse(until));
+    });
+  }
+
   async listByIds(chatId: string, ids: string[]): Promise<ChatMessage[]> {
     return this.runExclusive(async () => {
       const archive = await this.read();

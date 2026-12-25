@@ -1,9 +1,11 @@
+import {createHash} from 'node:crypto';
+import {clauseScan,compareVersions} from '../util/clauses.js';
 import { AsyncLimiter } from '../util/limiter.js';
 import { config } from '../config.js';
 import { downloadMessageFile } from '../feishu/files.js';
 import { readDocxDocument, readWikiDocument } from '../feishu/docs.js';
 import {
-  buildCapabilityCard,
+  buildCapabilityCard, plainCard,
   buildFailureCard,
   buildSummaryCard,
   notifyOpenIdsForChat,
@@ -17,7 +19,7 @@ import { logger } from '../util/logger.js';
 import {visibleText, withEvidence, describeCoverage} from '../util/coverage.js';
 import { CONTRACT_NAME_RE, isProbablyEmptyText } from '../util/text.js';
 import { ReviewQueue } from '../util/reviewQueue.js';
-import { getDocLinkCandidates, getExplicitContractTitle, getFileCandidate, isHelpRequest } from './messageContent.js';
+import { parseMessageContent, getDocLinkCandidates, getExplicitContractTitle, getFileCandidate, isHelpRequest } from './messageContent.js';
 
 const llm = new DeepSeekProvider();
 let reviewQueue;
@@ -40,9 +42,53 @@ export function onMessage(event) {
   if (!message?.message_id || !message.chat_id) return;
   if (shouldIgnoreEvent(event)) { logIgnored(message); return; }
   const file = getFileCandidate(message);
-  if (!(file && CONTRACT_NAME_RE.test(file.fileName)) && !getDocLinkCandidates(message).length && !isBotMentioned(message) && !isHelpRequest(message)) return;
-  // The event is acknowledged only after durable admission succeeds.
-  startReviewQueue().enqueue(event);
+  const links=getDocLinkCandidates(message);
+  const parsed=parseMessageContent(message);
+  const post=parsed.zh_cn || parsed.en_us || parsed;
+  const first=Array.isArray(post.content)?post.content.flat().find(n=>n?.tag==='text' && n.text?.trim?.()):null;
+  const command=message.message_type==='post'?(post.title?.trim?.() || first?.text):parsed.text;
+  const compare=['text','post'].includes(message.message_type) && /^\s*\/?版本对比(?:\s|$)/.test(command||'');
+  if (!(file && CONTRACT_NAME_RE.test(file.fileName)) && !links.length && !compare && !isBotMentioned(message) && !isHelpRequest(message)) return;
+  if(!compare && links.length>6 && message.chat_type!=='p2p' && !isBotMentioned(message) && !getExplicitContractTitle(message))return;
+  const queue=startReviewQueue();
+  if (compare || links.length>6) {
+    queue.enqueue({...event,mode:compare?'compare':'overflow'});return;
+  }
+  if(links.length<2){queue.enqueue(event);return;}
+  // Each document has a durable independent receipt. A redelivered event
+  // reuses the same child IDs even if admission stopped halfway through.
+  if(queue.jobs.has(message.message_id))return;
+  for(const [i,link] of links.entries()){
+    const key=createHash('sha256').update(JSON.stringify([message.message_id,link.type,link.token])).digest('hex').slice(0,30);
+    queue.enqueue({sender:event.sender,sourceMessageId:message.message_id,part:i+1,total:links.length,
+      message:{...message,message_id:'doc_'+key,message_type:'post',
+        content:JSON.stringify({content:[[{tag:'a',text:link.displayText||'',href:link.url}]]})}});
+  }
+}
+
+async function compareRequest(message,job,mode){
+  const links=getDocLinkCandidates(message);
+  let title='合同版本对比',text='',outcome='help';
+  if(mode==='overflow')text='每条消息最多审阅 6 个不同链接。本次未处理，请拆分后重发。';
+  else if(links.length!==2) text='请按顺序发送「版本对比 旧版链接 新版链接」，需两个不同的飞书合同链接。';
+  else {
+    try {
+      text=await job.step('comparison',async()=>{
+        const docs=await Promise.all(links.map(l=>l.type==='docx'?readDocxDocument(l.token):readWikiDocument(l.token)));
+        if(docs.some(d=>!CONTRACT_NAME_RE.test(d.title)||isProbablyEmptyText(d.content)))throw Error('unreadable');
+        return compareVersions(...docs);
+      });
+      outcome='delivered';
+    }catch(error){
+      if(error.needsReview)throw error;
+      text='未完成对比。请核对两份文档的标题是否包含合同或协议、正文能否提取，以及机器人是否有权限。';
+      outcome='failed_notified';
+    }
+  }
+  if(mode==='overflow')title='请分批提交';
+  await job.send('card',{chatId:message.chat_id,content:plainCard(title,text),
+    uuid:createHash('sha256').update(message.message_id+'-compare').digest('hex').slice(0,32)},sendCardToChat);
+  return {outcome};
 }
 
 function logIgnored(message) {
@@ -61,6 +107,8 @@ function logIgnored(message) {
 async function handleMessage(event, job) {
   const message = event.message;
 
+  if(event.mode==='compare'||event.mode==='overflow')return compareRequest(message,job,event.mode);
+  const prefix=event.part?'（'+event.part+'/'+event.total+'）':'';
   let target = null;
   const explicitContractTitle = getExplicitContractTitle(message);
   try {
@@ -75,6 +123,10 @@ async function handleMessage(event, job) {
 
     target = await job.step('target', () => resolveTarget(message));
     if (!target) {
+      if((event.part || getDocLinkCandidates(message).length) && (message.chat_type==='p2p'||isBotMentioned(message))) {
+        await job.send('card',{chatId:message.chat_id,content:plainCard(prefix+'未审阅','未匹配合同标题或无法读取，请核对文档及权限。'),uuid:message.message_id+'-skip'},sendCardToChat);
+        return {outcome:'ignored'};
+      }
       if (isBotMentioned(message)) {
         await job.send('card', {
           chatId: message.chat_id,
@@ -91,6 +143,7 @@ async function handleMessage(event, job) {
       createdAt: new Date().toISOString(),
       chatId: message.chat_id,
       messageId: message.message_id,
+      originalMessageId:event.sourceMessageId,
       sourceType: target.sourceType,
       title: extracted.title
     };
@@ -100,7 +153,7 @@ async function handleMessage(event, job) {
       await job.send('card', {
         chatId: message.chat_id,
         content: buildSummaryCard({
-          title: extracted.title,
+          title: prefix+extracted.title,
           items, unparsed:true,
           notifyOpenIds: notifyOpenIdsForMessage(message)
         }),
@@ -117,7 +170,8 @@ async function handleMessage(event, job) {
     await job.send('card', {
       chatId: message.chat_id,
       content: buildSummaryCard({
-        title: finalTitle,
+        title: prefix+finalTitle,
+        checks:summary.checks,
         items: summary.items,
         notifyOpenIds: notifyOpenIdsForMessage(message),
         truncated: summary.truncated, coverage: summary.coverage
@@ -129,7 +183,7 @@ async function handleMessage(event, job) {
       ...recordBase,
       title: finalTitle,
       items: summary.items,
-      status: 'summarized',
+      status: 'summarized', checks:summary.checks,
       truncated: summary.truncated, coverage: summary.coverage
     }));
     return {outcome:'delivered',archive};
@@ -151,10 +205,10 @@ async function handleMessage(event, job) {
       },
       '合同审阅流水线失败'
     );
-    if (target || explicitContractTitle) {
+    if (target || explicitContractTitle || event.part || message.chat_type==='p2p' || isBotMentioned(message)) {
       await notifyFailure(
         message.chat_id,
-        target?.title || target?.fileName || explicitContractTitle || '合同文档',
+        prefix+(target?.title || target?.fileName || explicitContractTitle || '合同文档'),
         publicFailureReason(error),
         message.message_id, job
       );
@@ -229,16 +283,14 @@ async function resolveTarget(message) {
 
   const links = getDocLinkCandidates(message);
   for (const link of links) {
-    if (link.displayText && !CONTRACT_NAME_RE.test(link.displayText)) {
-      continue;
-    }
+
 
     let doc;
     try {
       doc = link.type === 'docx' ? await readDocxDocument(link.token) : await readWikiDocument(link.token);
     } catch (error) {
-      if (link.displayText && CONTRACT_NAME_RE.test(link.displayText)) {
-        throw error;
+      if (message.chat_type==='p2p'||isBotMentioned(message)||(link.displayText && CONTRACT_NAME_RE.test(link.displayText))) {
+        throw Object.assign(new Error('文档不可读'),{publicMessage:'未能读取文档，请核对链接和机器人阅读权限后重新提交这份文档。'});
       }
       logger.warn(
         {
@@ -332,7 +384,7 @@ async function notifyFailure(chatId, title, reason, messageId, job) {
 export async function reviewExtracted(extracted) {
   const {content,coverage} = visibleText(extracted.content,config.runtime.maxContentChars);
   const parsed = await extractSummaryWithRetry({title:extracted.title,content});
-  return withEvidence(parsed,extracted.content,coverage);
+  return {...withEvidence(parsed,extracted.content,coverage),checks:clauseScan(extracted.content)};
 }
 
 function requireCitations(summary) {

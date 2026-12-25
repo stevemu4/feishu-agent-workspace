@@ -20,6 +20,12 @@ export class ConfirmationController {
     await this.center.storage.change(state=>{state.cards[messageId]={itemId:item.id,chatId:scope.chatId,actorId:scope.direct?scope.actorId:undefined,revision:item.revision,createdAt:new Date().toISOString()};});
   }
   async handleText(message: ChatMessage,direct: boolean,replyTo?: ChatMessage): Promise<boolean> {
+    if(/^\/会后收录(?:\s|$)/.test(message.text.trim())){
+      const scope={actorId:message.senderId,chatId:message.chatId,direct};
+      try {await this.show(await this.center.fromMeeting(scope,message),scope);}
+      catch(error){await this.presenter.sendGroupMessage(message.chatId,safeMessage(error));}
+      return true;
+    }
     let command: ConfirmationCommand | undefined;
     try {command=parseConfirmationCommand(message.text);} catch(error) {await this.presenter.sendGroupMessage(message.chatId,(error as Error).message);return true;}
     if (!command) return false;

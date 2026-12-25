@@ -87,3 +87,39 @@ test('contract pipelines disclose omissions and stop delivery for invalid eviden
   assert.equal(queue.jobs.get('om_scan').outcome,'unparsed');
   assert.match(JSON.stringify(sent.at(-1)),/未解析/);
 });
+
+test('two links, replay, alias and explicit version comparison use independent receipts',async t=>{
+  Object.assign(process.env,{FEISHU_APP_ID:'test',FEISHU_APP_SECRET:'test',LLM_API_KEY:'test',MAX_CONTENT_CHARS:'1000',BITABLE_TABLE_ID:'',BITABLE_APP_TOKEN:''});
+  const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'compare-'));
+  process.chdir(dir);
+  const {getClient}=await import('../src/feishu/client.js');
+  const {DeepSeekProvider}=await import('../src/llm/deepseek.js');
+  const {onMessage,startReviewQueue,stopReviewQueue}=await import('../src/handlers/onMessage.js?batch');
+  t.after(()=>{stopReviewQueue();process.chdir(cwd);fs.rmSync(dir,{recursive:true,force:true});});
+  const doc=getClient().docx.v1.document,sent=[];
+  t.mock.method(doc,'get',async({path})=>({code:0,data:{document:{title:'测试合同'+path.document_id}}}));
+  t.mock.method(doc,'rawContent',async({path})=>({code:0,data:{content:'付款时间 合作期限 违约责任 终止条款 自动续约。付款'+path.document_id+'元。'}}));
+  t.mock.method(getClient().im.v1.message,'create',async({data})=>{sent.push(data);return {code:0,data:{message_id:data.uuid}}});
+  t.mock.method(DeepSeekProvider.prototype,'chat',async()=>JSON.stringify({title:'测试合同',items:['付款时间','合作期限','违约责任','终止条款'].map(label=>'模拟。依据：'+label)}));
+  const queue=startReviewQueue(),a='https://test.feishu.cn/docx/11',b='https://test.feishu.cn/docx/22';
+  const run=async(message_id,content,message_type='text')=>{
+    onMessage({message:{message_id,chat_id:'oc',chat_type:'p2p',message_type,content:JSON.stringify(content)}});
+    for(let i=0;queue.active.size&&i<300;i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(queue.active.size,0);
+  };
+  await run('two',{text:[a,b,a].join(' ')});await run('two',{text:[a,b,a].join(' ')});
+  assert.equal(sent.length,2);assert.notEqual(sent[0].uuid,sent[1].uuid);assert.match(sent[0].content,/续约与退出/);
+  await run('alias',{content:[[{tag:'a',text:'点开查看',href:a}]]},'post');
+  assert.equal(sent.length,3);assert.equal(queue.jobs.get('alias').outcome,'delivered');
+  await run('diff',{text:'版本对比 '+b+' '+a});
+  assert.match(sent[3].content,/付款22元.*付款11元/);
+  await run('postdiff',{content:[[{tag:'text',text:'版本对比 '+a+' '},{tag:'a',text:'新版',href:b}]]},'post');
+  assert.match(sent[4].content,/付款11元.*付款22元/);
+  doc.get.mock.mockImplementation(async({path})=>path.document_id==='22'?{code:403}:{code:0,data:{document:{title:'测试合同'}}});
+  const prior=new Set(queue.jobs.keys());
+  await run('mixed',{text:a+' '+b});await run('mixed',{text:a+' '+b});
+  assert.equal(sent.length,7);
+  assert.ok(sent.slice(5).some(m=>m.content.includes('阅读权限')));
+  assert.ok(sent.slice(5).some(m=>m.content.includes('续约与退出')));
+  assert.deepEqual([...queue.jobs.values()].filter(j=>!prior.has(j.id)).map(j=>j.outcome).sort(),['delivered','failed_notified']);
+});

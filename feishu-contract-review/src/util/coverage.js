@@ -69,5 +69,5 @@ export function withEvidence(parsed, text, coverage) {
 }
 
 export function resultText(summary) {
-  return [describeCoverage(summary.coverage),'引文仅校验文字位置，结论请人工复核。', ...summary.items].join('\n\n');
+  return [describeCoverage(summary.coverage),'引文仅校验文字位置，结论请人工复核。', ...summary.items, ...(summary.checks?[summary.checks]:[])].join('\n\n');
 }

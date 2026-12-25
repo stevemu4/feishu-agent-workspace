@@ -53,7 +53,7 @@ export function activitySummary(rows,kind,timeKey){
 }
 export function summarizeMeeting(state,privateOnly){
  if(state?.version!==1||!state.jobs||Array.isArray(state.jobs)||typeof state.jobs!=='object')throw Error('invalid_state');
- const rows=Object.values(state.jobs).filter(j=>!!j.privateReply===privateOnly);
+ const rows=Object.values(state.jobs).filter(j=>!!j.privateReply===privateOnly && !(j.status==='failed' && (j.deliveryRejected || j.review?.received===false) && asTime(j.resolvedAt)));
  if(rows.some(j=>!['queued','processing','waiting','ready','sending','uncertain','sent','failed'].includes(j.status)))throw Error('invalid_job');
  const reports=rows.filter(j=>j.status==='sent'&&j.outcome==='report');
  const times=reports.map(j=>asTime(j.completedAt)).filter(Boolean);

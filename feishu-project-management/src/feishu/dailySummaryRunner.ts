@@ -1,3 +1,4 @@
+import {progressSnapshot, retrospective} from "../core/retrospective.ts";
 import { readFileSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { safeError } from "../core/safeLog.ts";
@@ -23,7 +24,7 @@ interface RetryState {
   reason?: "bot_outside_chat" | "retry_exhausted";
   count: number;
   nextAt: number;
-  delivery?: Pick<DailySummaryRun, "proposedCount" | "confirmationCount" | "tableState" | "analyzedIds" | "pendingIds"> & { binding?: string; text: string; kind: "report" | "empty"; startedAt: number; messageCount: number; updates: number };
+  delivery?: Pick<DailySummaryRun, "progress" | "proposedCount" | "confirmationCount" | "tableState" | "analyzedIds" | "pendingIds"> & { binding?: string; text: string; kind: "report" | "empty"; startedAt: number; messageCount: number; updates: number };
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -113,7 +114,7 @@ export class DailySummaryRunner {
     assertCurrentRun(dateKey, now, this.config.timeZone, clock);
     await this.dependencies.archive.markDailySummaryRun({
       chatId: project.chatId, dateKey, completedAt: clock().toISOString(),
-      coveredThrough, messageCount: 0, appliedUpdateCount: 0
+      coveredThrough, progress:(await this.dependencies.archive.getLatestDailySummaryRun(project.chatId))?.progress, messageCount: 0, appliedUpdateCount: 0
     });
     this.failures.delete(`${project.id}:${dateKey}`);
     this.persist();
@@ -139,7 +140,7 @@ export class DailySummaryRunner {
     const completedAt = clock().toISOString();
     await this.dependencies.archive.markDailySummaryRun({ chatId: project.chatId, dateKey, completedAt,
       coveredThrough: new Date(state.delivery.startedAt).toISOString(),
-      analyzedIds: state.delivery.analyzedIds, pendingIds: state.delivery.pendingIds,
+      progress:state.delivery.progress,analyzedIds: state.delivery.analyzedIds, pendingIds: state.delivery.pendingIds,
       messageCount: state.delivery.messageCount, tableState: state.delivery.tableState,
       proposedCount: state.delivery.proposedCount, confirmationCount: state.delivery.confirmationCount,
       appliedUpdateCount: state.delivery.updates });
@@ -159,7 +160,7 @@ export class DailySummaryRunner {
     // Clean only idle projects; a previous tick may still be finishing elsewhere.
     for (const key of this.failures.keys()) {
       const projectId = key.slice(0, key.lastIndexOf(":"));
-      if (!key.endsWith(`:${dateKey}`) && !this.failures.get(key)?.delivery && !this.runningProjects.has(projectId)) this.failures.delete(key);
+      if (!key.endsWith(`:${dateKey}`) && this.failures.get(key)?.reason!=="bot_outside_chat" && !this.failures.get(key)?.delivery && !this.runningProjects.has(projectId)) this.failures.delete(key);
     }
     await Promise.all(projects.map(async (project) => {
       if (!isGroupMonitoringEnabled(project) || this.runningProjects.has(project.id)) return;
@@ -196,6 +197,10 @@ export class DailySummaryRunner {
         const count = (failure?.count || 0) + 1;
         const reason = /\bfeishuCode=230002\b/.test(safeError(error)) ? "bot_outside_chat" : "retry_exhausted";
         const base = this.config.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
+        if(reason==="bot_outside_chat") for(const [key,row] of this.failures){
+          if(key!==failureKey && key.slice(0,key.lastIndexOf(":"))===project.id && row.reason===reason && !row.delivery)
+            this.failures.delete(key);
+        }
         this.failures.set(failureKey, { ...this.failures.get(failureKey), count, reason, nextAt: clock().getTime() + base * 2 ** (count - 1) + Math.floor(Math.random() * base * 0.04) });
         this.persist();
         results.push({ projectId: project.id, status: "failed" });
@@ -240,9 +245,16 @@ export class DailySummaryRunner {
     if (delivery) return commit(() => this.deliver(project, dateKey, now, delivery, clock));
     await this.dependencies.refreshMessages?.(project, dateKey, now);
     checkCurrent();
+    // A successful history request proves this group is readable again.
+    if(this.dependencies.refreshMessages)for(const [key,row] of this.failures) {
+      if(key.slice(0,key.lastIndexOf(":"))===project.id && row.reason==="bot_outside_chat" && !row.delivery)
+        this.failures.delete(key);
+    }
     const latestRun = await this.dependencies.archive.getLatestDailySummaryRun(project.chatId);
     const archived = latestRun && latestRun.dateKey !== dateKey
-      ? await this.dependencies.archive.listAfter(project.chatId, latestRun.coveredThrough ?? latestRun.completedAt, now.toISOString())
+      ? this.dependencies.archive.listUnanalyzed
+        ? await this.dependencies.archive.listUnanalyzed(project.chatId,new Date(Date.parse(latestRun.coveredThrough ?? latestRun.completedAt)-36*3600000).toISOString(),now.toISOString())
+        : await this.dependencies.archive.listAfter(project.chatId, latestRun.coveredThrough ?? latestRun.completedAt, now.toISOString())
       : await this.dependencies.archive.listByLocalDate(project.chatId, dateKey, this.config.timeZone);
     // Keep the paid-call budget at one batch per run. Carry the exact unprocessed
     // IDs independently of timestamps, including messages sent in the same second.
@@ -251,7 +263,7 @@ export class DailySummaryRunner {
       ? await this.dependencies.archive.listByIds?.(project.chatId, outstanding) : [];
     if (!carried || carried.length !== outstanding.length) throw new Error("无法核验上一批未分析的消息");
     const queue = [...new Map([...carried, ...archived]
-      .filter(message => message.chatId === project.chatId && acceptsGroupMessage(project, message.sentAt))
+      .filter(message => !/^\/会后收录(?:\s|$)/.test((message.text??"").trim()) && message.chatId === project.chatId && acceptsGroupMessage(project, message.sentAt))
       .map(message => [message.id, message])).values()]
       .sort((a,b) => Date.parse(a.sentAt) - Date.parse(b.sentAt));
     const limit = this.dependencies.summarizer.maxMessages ?? 300;
@@ -321,10 +333,13 @@ export class DailySummaryRunner {
       }
       const proposedCount = pending.filter(item => Object.keys(item.proposed).length).length;
       const tableState = !project.external?.bitableAppToken ? "unbound" : proposedCount ? "pending_confirmation" : "unchanged";
+      const recap=retrospective(latest,dateKey,latestRun?.progress,members);
+      const handovers=pending.filter(c=>c.proposed.ownerId && latest.milestones.some(m=>m.id===c.milestoneId && m.ownerId!==c.proposed.ownerId));
+      const change=handovers.length ? "\n拟变更负责人 "+handovers.length+" 项，须核对原话后确认。" : "";
       const line = pending.length ? `\n\n待确认事项中心：本次识别 ${pending.length} 项，新增 ${collected} 项。发送 /待确认 查看并处理。` : "";
       return finish({
-        text: formatDailySummary(project, dateKey, body + line, messages.length, proposedCount),
-        ...coverage, kind: "report", startedAt: now.getTime(), messageCount: messages.length, updates: 0,
+        text: formatDailySummary(project, dateKey, body + line + change + (recap?"\n\n"+recap:""), messages.length, proposedCount),
+        ...coverage, progress:progressSnapshot(latest), kind: "report", startedAt: now.getTime(), messageCount: messages.length, updates: 0,
         proposedCount, confirmationCount: collected, tableState
       });
     });

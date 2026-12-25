@@ -10,7 +10,12 @@ export const DISCOVERY_PROMPT_LIMIT = 24000;
 const launchBrands = ['喜茶','霸王茶姬','古茗','茶百道'];
 const compact = (value, limit) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, limit);
 
-export function deepseekQueries(date, {startDate=shiftDate(date,-3), preferences=emptyPreferences(), supplemental=false, missing=[]} = {}) {
+export function coverageGap(items,preferences) {
+  const brands = preferences.brands.filter(name=>!items.some(i=>i.brand?.includes(name)));
+  const topics = ['联名','新品'].filter(t=>!items.some(i=>(t==='联名'?/联名|联动/:/新品|上新|首发/).test(i.action+' '+i.fact)));
+  return {brands,topics};
+}
+export function deepseekQueries(date, {startDate=shiftDate(date,-3), preferences=emptyPreferences(), supplemental=false, gap, missing=[]} = {}) {
   // Broad, alternating groups avoid filling the budget with familiar brands.
   const base = [
     ['tea', '现制茶饮 新品 联名 中国'],
@@ -37,12 +42,15 @@ export function deepseekQueries(date, {startDate=shiftDate(date,-3), preferences
     if(preferences.preferredSources.length)extra.push([category,preferences.preferredSources.slice(0,5).map(d=>'site:'+d).join(' OR ')+' '+term+' 新品']);
   }
   // These searches run in the first pass even when both sections already have enough news.
-  const launchTerms = '上新 回归 返场 季节限定';
+  const launchTerms = '上新 回归 返场 季节限定 联名 官宣';
   const brandSearches = launchBrands.map(brand =>
     ['tea', `${brand} ${Number(date.slice(5,7))}月${Number(date.slice(8))}日 ${launchTerms}`]);
-  const selected = supplemental ? (missing.length?missing:['tea','fmcg']).flatMap(category=>[
+  const focus=(gap?.brands?.length ? gap.brands : watched).slice(0,5).map(b=>'"'+clean(b)+'"').join(' OR ');
+  const topics=gap?.topics?.length ? gap.topics.join(' ') : '新品 联名';
+  const categories=missing.length && !gap?.brands?.length ? missing : ['tea','fmcg'];
+  const selected = supplemental ? categories.flatMap(category=>[
     [category, category==='tea'?'现制茶饮 咖啡 官方 上新 门店 限定':'食品 饮料 美妆 零售 官方 上市 渠道'],
-    [category, (category==='tea'?'茶饮 咖啡 新品 新店 ':'快消 食品 美妆 新品 品牌 ')+(preferences.brands.slice(0,5).map(clean).join(' ')||'行业快讯')],
+    [category, (category==='tea'?'茶饮 咖啡 新品 新店 ':'快消 食品 美妆 新品 品牌 ')+(focus||'行业快讯')+' '+topics],
   ]).slice(0,4) : [...brandSearches,...base,...extra];
   return selected.map(([category, query])=>({category,query:`${query} after:${shiftDate(startDate,-1)} before:${shiftDate(date,1)}`}));
 }
@@ -107,12 +115,12 @@ export function resolveDeepseekCandidates(raw, records) {
 
 export async function discoverDailyDeepseek(date, {
   apiKey, baseUrl, generate, model = 'deepseek-flash',
-  fetchImpl = taskFetch, signal = taskSignal(), log = logEvent, startDate=shiftDate(date,-3), preferences=emptyPreferences(), supplemental=false, missing=[], excludeUrls=[], trace=()=>{}, readAccountFeed,
+  fetchImpl = taskFetch, signal = taskSignal(), log = logEvent, startDate=shiftDate(date,-3), preferences=emptyPreferences(), supplemental=false, gap, missing=[], excludeUrls=[], trace=()=>{}, readAccountFeed,
 }) {
   // The existing key can only be sent to its configured official origin.
   if (!apiKey || !/^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/.test(baseUrl || '')) throw new Error('DeepSeek搜索需要官方DeepSeek地址及对应API Key');
   signal?.throwIfAborted();
-  const queries = deepseekQueries(date,{startDate,preferences,supplemental,missing}), searches = new Array(queries.length);
+  const queries = deepseekQueries(date,{startDate,preferences,supplemental,missing,gap}), searches = new Array(queries.length);
   let cursor = 0;
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (cursor < queries.length) {

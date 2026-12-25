@@ -12,7 +12,7 @@ export function dailyAlerts(entries) {
     const [kind,date]=id.split(':');
     return [id,{kind,date,...job}];
   });
-  const failed=normalized.filter(([_,j])=>j.kind==='daily' && (['needs_review','delivery_uncertain'].includes(j.status) || (j.status==='expired'&&j.sendingAt) || (!['sent','expired','not_received'].includes(j.status) && j.attempts>=3)));
+  const failed=normalized.filter(([_,j])=>j.kind==='daily' && (j.missed || j.deliveryBlocked || ['needs_review','delivery_uncertain'].includes(j.status) || (j.status==='expired'&&j.sendingAt) || (!['sent','expired','not_received'].includes(j.status) && j.attempts>=3)));
   const alerts=failed.map(([id,j])=>{
     let reason='daily_retry';
     if(j.status==='needs_review'||j.status==='delivery_uncertain'||j.sendingAt) reason='daily_uncertain';

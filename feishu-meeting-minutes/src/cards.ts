@@ -45,8 +45,8 @@ const sentence = (value: string) =>
     .replace(/[；。;\s]+$/, '')
     .trim();
 const fingerprint = (value: string) => value.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu, '');
-export function plainReportParts(report: Report, updated: boolean, mention = true): Part[] {
-  if (report.briefs) return briefParts(report, updated, mention);
+export function plainReportParts(report: Report, updated: boolean, mention = true, followup = ""): Part[] {
+  if (report.briefs) return briefParts(report, updated, mention,followup);
   const names = [...new Set([...report.conclusions.map(x => x.project), ...report.actions.map(x => x.project)])];
   const projects = new Map<string, { name: string; aliases: string[] }>();
   for (const name of names) {
@@ -102,6 +102,7 @@ export function plainReportParts(report: Report, updated: boolean, mention = tru
   }
   if (!report.actions.length) lines.push('无新增待办。');
   if (pending.length) lines.push(`待确认：${pending.join(' / ')}`);
+  if(followup)lines.push(plainSafe(followup));
   lines.push(`原文：${report.sourceUrl}\n周会：${report.weeklyUrl}`);
   const day = report.meetingDate?.slice(5).replace('-', '') || '';
   const title = day
@@ -133,7 +134,7 @@ export function textParts(title: string, text: string): Part[] {
     marker = `纪要通知编号 ${uuid}`;
   return [{ uuid, marker, card: card(title, [escape(text)], marker), state: 'ready' }];
 }
-export function reportParts(report: Report, updated: boolean): Part[] {
+export function reportParts(report: Report, updated: boolean,followup=""): Part[] {
   const lines: string[] = [];
   if (report.meetingDate) lines.push(`会议日期：${report.meetingDate}`);
   const projects = [...new Set([...report.conclusions.map(x => x.project), ...report.actions.map(x => x.project)])];
@@ -158,6 +159,7 @@ export function reportParts(report: Report, updated: boolean): Part[] {
     for (const a of concerns)
       lines.push(`${escape(a.project)} · ${escape(a.task)}\n${a.concerns.map(escape).join('；')}`);
   }
+  if(followup)lines.push(escape(followup));
   lines.push(`[原会议记录](${report.sourceUrl}) · [周会参考](${report.weeklyUrl})`);
   const groups: string[][] = [[]];
   let bytes = 0;
@@ -188,7 +190,7 @@ export function reportParts(report: Report, updated: boolean): Part[] {
   });
 }
 
-function briefParts(report: Report, updated: boolean, mention: boolean): Part[] {
+function briefParts(report: Report, updated: boolean, mention: boolean,followup:string): Part[] {
   const lines: string[] = [],
     pending: string[] = [];
   let n = 0,
@@ -213,6 +215,7 @@ function briefParts(report: Report, updated: boolean, mention: boolean): Part[] 
     if (issues.length) pending.push(`${plainSafe(b.project)}：${issues.map(sentence).join('；')}`);
   }
   if (pending.length) lines.push(`\n待确认：${pending.join(' / ')}`);
+  if(followup)lines.push(plainSafe(followup));
   lines.push(`\n原文：${report.sourceUrl}\n周会：${report.weeklyUrl}`);
   const day = report.meetingDate?.slice(5).replace('-', '') || '';
   const title = day

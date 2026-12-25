@@ -48,6 +48,6 @@ export async function listChatMessagesSince(chatId: string, since: Date, until =
 
 function assertFeishuOk(response: { code?: number; msg?: string }, action: string): void {
   if (response.code && response.code !== 0) {
-    throw new Error(`${action}失败：${response.msg || response.code}`);
+    throw new Error(`${action}失败 feishuCode=${response.code}`);
   }
 }

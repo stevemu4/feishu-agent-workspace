@@ -944,3 +944,50 @@ test('群模式拒绝移交命令，带私聊链接或错误日期的草稿不�
   assert.equal(s.gateway.sent.length, 2);
   assert.equal(s.gateway.reads, 0);
 });
+
+test('brackets and punctuation around links are not swallowed',()=>{
+  assert.equal(linksIn('【https://example.feishu.cn/docx/demo】、（https://example.feishu.cn/docx/demo2）').length,2);
+});
+test('permission rejection releases duplicate lock and permits a fresh submit',async t=>{
+  const s=setup(t),send=s.gateway.send.bind(s.gateway);
+  s.gateway.send=async()=>{throw new AgentError('permission','denied')};
+  await s.engine.accept(s.event());await s.engine.tick();
+  assert.equal(Object.values(s.store.state.jobs)[0].status,'failed');
+  s.gateway.send=send;
+  await s.engine.accept(s.event('m2','重新整理 https://example.feishu.cn/docx/demo'));await s.engine.tick();
+  assert.equal(s.gateway.sent.length,1);
+  assert.match(JSON.stringify(s.gateway.sent[0]),/更新版/);
+  assert.ok(Object.values(s.store.state.jobs)[0].resolvedAt);
+});
+test('private followup survives restart, scopes, handoff and explicit completion',async t=>{
+  const s=setup(t),e=new Engine({...s.options,privateReplyOnly:true});
+  const submit=async(engine:Engine,id:string,text:string,source='dm')=>{
+    await engine.accept({...s.event(id,text),sourceChatId:source});await engine.tick();
+    return String(s.gateway.sent.at(-1)?.card.text);
+  };
+  await submit(e,'one',fixture().meeting.ref.url);
+  const restarted=new Engine({...s.options,store:new Store(s.dir),privateReplyOnly:true});
+  const list=await submit(restarted,'list','会后待办');
+  const code=list.match(/T[A-F0-9]{10}/)?.[0];assert.ok(code);
+  assert.doesNotMatch(await submit(restarted,'other','会后待办','other'),new RegExp(code));
+  assert.match(await submit(restarted,'two','https://example.feishu.cn/docx/another'),/上次|延续/);
+  const draft=await submit(restarted,'draft','移交待办 '+code);
+  assert.match(draft,/\/会后收录/);assert.doesNotMatch(draft,/https|ou_|oc_|<at/);
+  assert.match(await submit(restarted,'done','完成待办 '+code),/已完成/);
+  assert.doesNotMatch(await submit(restarted,'after','会后待办'),new RegExp(code));
+  assert.ok(s.gateway.sent.every(m=>m.chat==='dm'||m.chat==='other'));
+});
+test('private receipt review is scoped, waits for history and never triggers delivery of a second report',async t=>{
+  const s=setup(t),e=new Engine({...s.options,privateReplyOnly:true});
+  s.gateway.throwAfterSend=true;
+  const submit=async(id:string,text:string,source='dm')=>e.accept({...s.event(id,text),sourceChatId:source});
+  await submit('a',fixture().meeting.ref.url);await e.tick();
+  const job=Object.values(s.store.state.jobs)[0];
+  const cmd='核验回执 '+job.id.slice(0,8)+' 已收到';
+  assert.ok(parseEvent(privateEvent('check',cmd),'c1',true));
+  await submit('b',cmd);assert.equal(job.status,'uncertain');
+  s.advance(11*60000);
+  await submit('c',cmd,'elsewhere');assert.equal(job.status,'uncertain');
+  await submit('d',cmd);assert.equal(job.status,'sent');
+  assert.equal(job.review?.eventId,'d');assert.equal(s.gateway.sent.length,1);
+});

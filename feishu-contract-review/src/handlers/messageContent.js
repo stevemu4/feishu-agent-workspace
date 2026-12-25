@@ -6,7 +6,7 @@ const LEGACY_DOC_RE = /\.doc$/i;
 
 export function parseMessageContent(message) {
   try {
-    return JSON.parse(message.content || '{}');
+    return JSON.parse(message.content || '{}') ?? {};
   } catch {
     return {};
   }
@@ -49,28 +49,17 @@ export function getDocLinkCandidates(message) {
   const content = parseMessageContent(message);
   const linkedTextCandidates = getLinkedTextCandidates(content);
   const allText = getTextForLinkDetection(message);
-  const links = [];
-  const seen = new Set();
-
+  const labels = new Map();
   for (const candidate of linkedTextCandidates) {
     for (const link of extractFeishuDocLinks(candidate.url)) {
-      const key = `${link.type}:${link.token}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        links.push({ ...link, displayText: candidate.displayText });
-      }
+      if(candidate.displayText) labels.set(link.type+':'+link.token,candidate.displayText);
     }
   }
-
-  for (const link of extractFeishuDocLinks(allText)) {
-    const key = `${link.type}:${link.token}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      links.push(link);
-    }
-  }
-
-  return links;
+  // Mixed inline URLs and rich anchors must retain the old -> new document order.
+  return extractFeishuDocLinks(allText).map(link=>{
+    const displayText=labels.get(link.type+':'+link.token);
+    return displayText?{...link,displayText}:link;
+  });
 }
 
 export function getExplicitContractTitle(message) {
