@@ -1,3 +1,5 @@
+import {newsProblem, withoutTopics} from './news-facts.js';
+
 export class TtlDedupCache {
   constructor({ ttlMs = 60 * 60 * 1000, maxSize = 5000 } = {}) {
     this.ttlMs = ttlMs;
@@ -72,7 +74,7 @@ export function assertConsumerReportQuality(report, targetDate = '', allowedLook
     if (line === '🥤 茶饮行业上新动态') section = 'tea';
     if (line === '📦 快消品牌信息资讯') section = 'fmcg';
     if (line === '📊 今日总结') section = 'summary';
-    if (!/^(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2}[.、])/.test(line) || /暂无可靠数据/.test(line)) continue;
+    if (!/^(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2}[.、])/.test(line) || /^(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2}[.、])\s*暂无可靠数据[。.]?$/.test(line)) continue;
     if (
       section === 'tea'
       && /【(?:元气森林|雀巢咖啡|DQ|肯德基|百事(?:集团)?|伊利|蒙牛|农夫山泉|东鹏饮料|可口可乐|养乐多|TikTok(?: Shop)?|抖音(?:电商)?|天猫|京东|拼多多|美团(?:闪购)?|山姆|盒马|SHEIN)】/i.test(line)
@@ -85,6 +87,14 @@ export function assertConsumerReportQuality(report, targetDate = '', allowedLook
       continue;
     }
 
+    const content = line.slice(0, sourceMatch.index).replace(/[｜|\s]+$/, '');
+    const row = content.match(/【([^】]+)】\s*([^：:]+)[：:]\s*(?:20\d\d-\d\d-\d\d(?:报道|活动)，)?(.*)$/);
+    if (row) {
+      const problem = newsProblem(row[3], row[2].trim(), row[1]);
+      if (problem) violations.push(problem);
+    } else if (withoutTopics(content) !== content) {
+      violations.push('条目含话题标签');
+    }
     const url = sourceMatch[1];
     const quality = classifySourceUrl(url);
     if (quality.level === 'homepage' || quality.level === 'invalid') {

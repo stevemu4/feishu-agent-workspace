@@ -4,8 +4,8 @@ import { parseArticle, collectEvidence, assertPublicUrl, isPublicAddress, isPerm
 import { renderEvidenceReport, validateSelection, filterSelection, articleQuotes } from '../src/evidence-editor.js';
 import { classifySourceUrl } from '../src/source-quality.js';
 
-const evidence = [{ id: 'E1', url: 'https://www.foodaily.com/newsflashes/1', title: '瑞幸上新', publishedAt: '2026-09-04', body: '9月4日，瑞幸宣布推出全新咖啡产品，并在中国内地门店同步上市。' }];
-const selection = { items: [{ sourceId: 'E1', brand: '瑞幸', category: 'tea', action: '新品上新', fact: evidence[0].body, eventDate: '2026-09-04', dateQuote: evidence[0].body }], focusId: 'E1', followupIds: ['E1'] };
+const evidence = [{ id: 'E1', url: 'https://www.foodaily.com/newsflashes/1', title: '瑞幸上新', publishedAt: '2026-09-04', body: '9月4日，瑞幸宣布推出桂花拿铁，并在中国内地门店同步上市。' }];
+const selection = { items: [{ sourceId: 'E1', brand: '瑞幸', category: 'tea', action: '新品上新', productName:'桂花拿铁', fact: evidence[0].body, eventDate: '2026-09-04', dateQuote: evidence[0].body }], focusId: 'E1', followupIds: ['E1'] };
 test('rejects list, search and category pages but retains concrete articles', () => {
   for (const url of ['https://www.ebrun.com/newest','https://www.foodaily.com/index.php/dailies','https://example.com/search?q=x','https://example.com/category/drinks']) assert.equal(classifySourceUrl(url).level, 'homepage');
   assert.equal(classifySourceUrl(evidence[0].url).level, 'article');
@@ -33,7 +33,7 @@ test('rejects altered numbers, unknown URLs, false dates and duplicated articles
 test('platform channels cannot appear in tea even with a valid source', () => {
   const body = '9月4日，TikTok Shop宣布调整中国商家跨境业务入驻规则。';
   const e = [{ ...evidence[0], body }];
-  const s = { ...selection, items: [{ ...selection.items[0], brand: 'TikTok Shop', fact: body, eventDate: '', dateQuote: '' }] };
+  const s = { ...selection, items: [{ ...selection.items[0], brand: 'TikTok Shop', action: '渠道政策', fact: body, eventDate: '', dateQuote: '' }] };
   assert.throws(() => validateSelection(s, e, '2026-09-05'), /非现制/);
   s.items[0].category = 'fmcg'; assert.doesNotThrow(() => validateSelection(s, e, '2026-09-05'));
 });

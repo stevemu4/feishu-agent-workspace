@@ -17,18 +17,18 @@ export class DailyEditions {
     return `daily-${startDate}-${endDate}.${preferenceFingerprint(preferences)}`;
   }
   file(request) {return path.join(this.dir,'editions',this.key(request)+'.json');}
-  validate(packet,request) {
+  validate(packet,request,{archiveOnly=false}={}) {
     if(!packet||packet.startDate!==request.startDate||packet.endDate!==request.endDate||packet.isRange||!Array.isArray(packet.items)||typeof packet.report!=='string'||!packet.report.trim()||!Number.isFinite(packet.createdAt)||packet.createdAt>this.now())throw new Error('日报定稿内容无效');
     if(!packet.report.startsWith(`消费日报｜${request.endDate}`))throw new Error('日报定稿标题日期不一致');
-    if(!packet.noNewItems)assertConsumerReportQuality(packet.report,request.endDate,Math.round((Date.parse(request.endDate)-Date.parse(request.startDate))/86400000));
+    if(!archiveOnly&&!packet.noNewItems)assertConsumerReportQuality(packet.report,request.endDate,Math.round((Date.parse(request.endDate)-Date.parse(request.startDate))/86400000));
     return packet;
   }
-  readRecord(request) {
+  readRecord(request,options) {
     let data;
     try {data=JSON.parse(fs.readFileSync(this.file(request),'utf8'));}
     catch(error) {if(error.code==='ENOENT')return null;throw new Error('本期日报定稿无法读取，已停止重新生成以免换稿');}
     if(data.schema!==1||data.key!==this.key(request)||!Number.isInteger(data.revision)||data.revision<1||data.digest!==digest(data.packet))throw new Error('本期日报定稿校验失败，已停止重新生成以免换稿');
-    this.validate(data.packet,request);
+    this.validate(data.packet,request,options);
     return data;
   }
   read(request) {return this.readRecord(request)?.packet||null;}
@@ -46,7 +46,9 @@ export class DailyEditions {
   }
   publish(request,packet,{replace=false,kind='refresh'}={}) {
     this.validate(packet,request);
-    const previous=this.readRecord(request);
+    // A stricter rule may invalidate a historical issue. Only an explicit
+    // refresh can archive it, after checking integrity and validating the new copy.
+    const previous=this.readRecord(request,{archiveOnly:replace && kind==='refresh'});
     if(previous&&!replace)return previous.packet;
     if(previous&&kind==='edit'&&JSON.stringify(topics(previous.packet))!==JSON.stringify(topics(packet)))throw new Error('文案修订必须保留原期全部选题、来源和顺序，不得增删替换新闻');
     if(previous&&kind==='supplement') {

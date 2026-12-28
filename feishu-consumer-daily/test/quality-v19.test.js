@@ -5,7 +5,7 @@ import { validateSummary } from '../src/daily-summary.js';
 import { buildDeepseekCandidates, resolveDeepseekCandidates, discoverDailyDeepseek, DISCOVERY_PROMPT_LIMIT } from '../src/deepseek-discovery.js';
 import { generateValidatedJson } from '../src/validated-json.js';
 const date = '2026-10-19';
-const validate = (body, brand, category = 'tea') => validateSelection({ items: [{sourceId:'E1',brand,category,action:'新品上新',quoteIds:['Q1']} ] }, [{id:'E1',body,publishedAt:date}], date);
+const validate = (body, brand, category = 'tea', productName = body.match(/藏茶咸酪牛乳茶|即享咖啡到店服务|桂花乌龙茶/)?.[0]) => validateSelection({ items: [{sourceId:'E1',brand,category,productName,action:'新品上新',quoteIds:['Q1']} ] }, [{id:'E1',body,publishedAt:date}], date);
 
 test('flattened site furniture is removed without changing contiguous facts or prices', () => {
   const fixtures = [
@@ -31,14 +31,14 @@ test('historical background cannot supply the current actor; packaged coffee sta
   const coffee = '近日，瑞幸咖啡在杭州、广州推出即享咖啡到店服务，首批覆盖近500家门店。';
   assert.throws(() => validate(coffee,'瑞幸咖啡'), /包装饮料/);
   assert.doesNotThrow(() => validate(coffee,'瑞幸咖啡','fmcg'));
-  assert.doesNotThrow(() => validate('喜茶推出一款门店现制茶饮，口味区别于市场上常见的瓶装饮料。','喜茶'));
+  assert.doesNotThrow(() => validate('喜茶推出一款门店现制茶饮桂花乌龙茶，口味区别于市场上常见的瓶装饮料。','喜茶'));
 });
 
 test('future dates after reporting prefixes and personal feed aggregates are rejected', () => {
   assert.throws(() => validate('记者获悉，10月23日，古德墨柠广州新店将正式开门迎客。','古德墨柠'), /日期窗口/);
   assert.equal(articleQuotes('茉莉奶白店庆福利上线，我将连喝三天，大家一起试试看。').length,0);
   assert.equal(articleQuotes('帖子一 转发(85)评论(291) 茉莉奶白商标旧闻。帖子二 转发(3)评论(4) 旧日期的新品上市。').length,0);
-  assert.doesNotThrow(() => validate('喜茶在10月19日推出新款现制茶饮，这是品牌在去年活动后的又一次上新。','喜茶'));
+  assert.doesNotThrow(() => validate('喜茶在10月19日推出新款现制茶饮桂花乌龙茶，这是品牌在去年活动后的又一次上新。','喜茶'));
 });
 
 test('a collaboration cannot become an endorsement in the summary', () => {

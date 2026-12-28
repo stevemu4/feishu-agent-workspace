@@ -1,3 +1,4 @@
+import {withoutTopics} from './news-facts.js';
 import {htmlToText, readPublicPage} from './article-evidence.js';
 import {beijingDate, shiftDate} from './job-ledger.js';
 import {sourceMatches} from './preferences.js';
@@ -25,7 +26,7 @@ function datedPosts(html, profile, startDate, endDate, excluded) {
     const author = htmlToText(card.match(/class="uname">([^<]+)</)?.[1] || '');
     const publishedAt = card.match(/class="time">(\d{4}-\d{2}-\d{2}) /)?.[1];
     if (author !== profile.account || !publishedAt || publishedAt < startDate || publishedAt > endDate) continue;
-    const snippet = htmlToText(card.match(/class="post-text">([\s\S]*?)<\/div>/)?.[1] || '');
+    const snippet = withoutTopics(htmlToText(card.match(/class="post-text">([\s\S]*?)<\/div>/)?.[1] || '')).trim();
     if (!launch.test(snippet)) continue;
     if (profile.productNames && !profile.productNames.some(name => snippet.toLowerCase().includes(name.toLowerCase()))) continue;
     const url = new URL(path,'https://sina.cn').href;

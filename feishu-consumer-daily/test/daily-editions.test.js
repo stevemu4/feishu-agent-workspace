@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -72,4 +73,17 @@ test('supplements add discovered news while retaining all existing topics and th
   assert.equal(saved.items.length,2);assert.equal(saved.editionKind,'supplement');assert.match(saved.report,/第2版/);
   assert.throws(()=>store.publish(request,{...supplemented,items:[extra]},{replace:true,kind:'supplement'}),/不能用新条目替换/);
   assert.throws(()=>store.publish(request,{...supplemented,items:[extra,...original.items]},{replace:true,kind:'supplement'}),/不能用新条目替换/);
+}));
+
+test('old topic-only edition is blocked until an explicit validated refresh archives it',temporary(dir=>{
+  const store=new DailyEditions({dir,now:()=>now});
+  const old=fixture();
+  old.report=old.report.replace(/新品上新：.*?｜/,'新品上新：#星巴克# #咖啡新品#。｜');
+  const record={schema:1,key:store.key(request),revision:1,packet:old,digest:createHash('sha256').update(JSON.stringify(old)).digest('hex')};
+  atomicJson(store.file(request),record);
+  assert.throws(()=>store.read(request),/话题/);
+  assert.throws(()=>store.publish(request,old,{replace:true}),/话题/);
+  assert.throws(()=>store.publish(request,fixture()),/话题/);
+  assert.equal(store.publish(request,fixture(),{replace:true}).editionRevision,2);
+  assert.equal(fs.readdirSync(path.join(dir,'editions/archive')).length,1);
 }));

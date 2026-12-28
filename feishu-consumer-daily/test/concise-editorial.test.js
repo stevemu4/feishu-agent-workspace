@@ -11,7 +11,7 @@ import { sameNews } from '../src/report-history.js';
 
 const date = '2026-11-04';
 const source = body => ({id:'E1',body,publishedAt:date,url:'https://example.com/news/1'});
-const select = (body, excerpts) => ({items:[{sourceId:'E1',brand:'香飘飘',category:'fmcg',action:'新品上新',excerpts:excerpts.map(text=>({quoteId:articleQuotes(body).find(q=>q.text.includes(text))?.quoteId,text}))}]});
+const select = (body, excerpts) => ({items:[{sourceId:'E1',brand:'香飘飘',category:'fmcg',action:'新品上新',productName:body.match(/古方玉灵|古方饮品|桂花拿铁/)?.[0],excerpts:excerpts.map(text=>({quoteId:articleQuotes(body).find(q=>q.text.includes(text))?.quoteId,text}))}]});
 
 test('shortening a delivered article does not resend it, but new prices are still new facts', () => {
   const old={brand:'星巴克',action:'新品上新',url:'https://example.com/news/1',fact:'星巴克推出5款太妃饮品，高蛋白版含20g乳蛋白，售价29元。'};
@@ -34,10 +34,10 @@ test('财经网 controls are removed before quotes while the trial-sale limitati
 });
 
 test('extractive compression rejects invented text, mid-word edits and lost qualifiers', () => {
-  const body='香飘飘计划推出两款咖啡新品，目前仍处于试销阶段，不含额外糖浆。';
-  const valid=select(body,['香飘飘计划推出两款咖啡新品，目前仍处于试销阶段，不含额外糖浆。']);
+  const body='香飘飘计划推出桂花拿铁等两款咖啡新品，目前仍处于试销阶段，不含额外糖浆。';
+  const valid=select(body,['香飘飘计划推出桂花拿铁等两款咖啡新品，目前仍处于试销阶段，不含额外糖浆。']);
   assert.equal(validateSelection(valid,[source(body)],date).items.length,1);
-  for(const text of ['香飘飘已推出两款咖啡新品。','推出两款咖啡新品','香飘飘计划推出两款咖啡新品']) {
+  for(const text of ['香飘飘已推出桂花拿铁等两款咖啡新品。','推出桂花拿铁等两款咖啡新品','香飘飘计划推出桂花拿铁等两款咖啡新品']) {
     const invalid=structuredClone(valid);invalid.items[0].excerpts[0].text=text;
     assert.throws(()=>validateSelection(invalid,[source(body)],date));
   }
@@ -52,14 +52,14 @@ test('promotion can be omitted without losing price and stage, but cannot pass u
 });
 
 test('compression still checks the full source quote for old or future event dates', () => {
-  const body='11月10日，香飘飘计划推出两款咖啡新品，目前仍处于试销阶段。';
-  const chosen=select(body,['香飘飘计划推出两款咖啡新品，目前仍处于试销阶段。']);
+  const body='11月10日，香飘飘计划推出桂花拿铁等两款咖啡新品，目前仍处于试销阶段。';
+  const chosen=select(body,['香飘飘计划推出桂花拿铁等两款咖啡新品，目前仍处于试销阶段。']);
   assert.throws(()=>validateSelection(chosen,[source(body)],date),/日期窗口/);
 });
 
 test('deletion-only model edits become exact spans without accepting invented words or losing trial status', () => {
   const body='香飘飘推出古方玉灵新品，分别采用黑参玉灵膏，对应温补的功效，目前整体仍处于试销阶段。';
-  const item={sourceId:'E1',brand:'香飘飘',category:'fmcg',action:'新品上新',excerpts:[{quoteId:'Q1',text:'香飘飘推出古方玉灵新品，分别采用黑参玉灵膏，目前整体仍处于试销阶段。'}]};
+  const item={sourceId:'E1',brand:'香飘飘',category:'fmcg',action:'新品上新',productName:'古方玉灵',excerpts:[{quoteId:'Q1',text:'香飘飘推出古方玉灵新品，分别采用黑参玉灵膏，目前整体仍处于试销阶段。'}]};
   const fixed=compactExcerpts(item,[source(body)],date);
   assert.equal(fixed.excerpts.length,2);
   for(const e of fixed.excerpts)assert.ok(body.includes(e.text));
@@ -86,7 +86,7 @@ test('report editing repairs a promotional excerpt once while keeping already va
   try {
     const a=source('香飘飘推出古方饮品，目前整体仍处于试销阶段。');
     const b={...source('星巴克推出太妃榛果拿铁，获得超高人气，每杯含20g乳蛋白。'),id:'E2',url:'https://example.com/news/2'};
-    const first={items:[{sourceId:'E1',brand:'香飘飘',category:'fmcg',action:'新品上新',quoteIds:['Q1']},{sourceId:'E2',brand:'星巴克',category:'tea',action:'新品上新',quoteIds:['Q1']}]};
+    const first={items:[{sourceId:'E1',brand:'香飘飘',category:'fmcg',action:'新品上新',productName:'古方饮品',quoteIds:['Q1']},{sourceId:'E2',brand:'星巴克',category:'tea',action:'新品上新',productName:'太妃榛果拿铁',quoteIds:['Q1']}]};
     const fixed=structuredClone(first);
     delete fixed.items[1].quoteIds;
     fixed.items[1].excerpts=[{quoteId:'Q1',text:'星巴克推出太妃榛果拿铁'},{quoteId:'Q1',text:'每杯含20g乳蛋白。'}];

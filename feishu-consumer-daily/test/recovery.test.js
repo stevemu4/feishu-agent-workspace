@@ -236,3 +236,15 @@ test('a late rejection stays visible after expiry and cannot be auto-sent',async
   assert.equal(ledger.get(id).missed,true);
   assert.equal(await processJob(ledger,id,{}),'expired');
 });
+
+test('saved tag-only daily cannot reach Feishu on retry or be marked as an uncertain delivery',async t=>{
+  const {ledger,id}=fixture(t);
+  const report='消费日报｜2026-09-05\n🥤 茶饮行业上新动态\n①【1点点】新品上新：#1点点# #一点点# #大橘大绿# #1点点新品#。｜[来源](https://example.com/news/1)';
+  ledger.update(id,{report,status:'retry_pending'});
+  let sends=0;
+  await processJob(ledger,id,{send:async()=>{sends++;return 'wrong';}});
+  assert.equal(sends,0);
+  assert.ok(!ledger.get(id).sendingAt);
+  assert.equal(ledger.get(id).report,report);
+  assert.equal(ledger.get(id).error.stage,'quality');
+});

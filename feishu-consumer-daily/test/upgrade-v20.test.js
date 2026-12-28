@@ -65,7 +65,7 @@ test('pricing records actual local tokens, unknown usage unpriced, failures and 
  assert.doesNotMatch(fs.readFileSync(path.join(dir,'2026-10-20.jsonl'),'utf8'),/api_key|Bearer/);
 }));
 const article={id:'E1',title:'喜茶新品',url:'https://example.com/news/1',publishedAt:'2026-10-12',body:'10月12日，喜茶推出桂花新品饮料，覆盖指定门店并提供清晰的菜单说明。'};
-const selection={items:[{sourceId:'E1',brand:'喜茶',category:'tea',action:'新品上新',quoteIds:['Q1']}],focusId:'E1'};
+const selection={items:[{sourceId:'E1',brand:'喜茶',category:'tea',action:'新品上新',productName:'桂花新品饮料',quoteIds:['Q1']}],focusId:'E1'};
 const summary=Object.fromEntries(Object.entries({focus:'喜茶推出桂花新品饮料，可关注菜单说明对消费者选择的帮助。',observation:'本期仅收录一项产品动态，不能据此推断整个行业的变化。',idea:'可尝试比较不同菜单信息写法，观察消费者是否容易理解产品。',followup:'继续核实新品供应期限、适用门店与实际菜单价格。'}).map(([key,text])=>[key,{text,sources:['E1']}]))
 test('range uses full requested window; only one supplementary search; report TTL and refresh propagate',temporary(async dir=>{
  let now=Date.parse('2026-10-19T02:00:00Z');let discovers=0,collects=[];

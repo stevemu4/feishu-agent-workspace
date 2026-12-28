@@ -18,12 +18,12 @@ test('real preview entry sequences discovery, evidence and offline editing; refr
     const url = 'https://example.com/articles/tea-launch';
     const hash = createHash('sha256').update(url).digest('hex');
     const sourceId = `E${hash.slice(0, 10)}`;
-    const article = { schema: 3, title: '瑞幸发布新品', url, publishedAt: date, fetchedAt: Date.now(), body: '9月21日，瑞幸宣布在中国内地门店推出全新咖啡产品。' };
+    const article = { schema: 3, title: '瑞幸发布新品', url, publishedAt: date, fetchedAt: Date.now(), body: '9月21日，瑞幸宣布在中国内地门店推出桂花拿铁。' };
     fs.mkdirSync(path.join(dir, 'runtime/articles'), { recursive: true });
     fs.writeFileSync(path.join(dir, `runtime/articles/${hash}.json`), JSON.stringify(article));
     const discovery = JSON.stringify({ status: 'ok', candidates: [{ title: article.title, url, publishedAt: date, category: 'tea' }] });
-    const selection = JSON.stringify({ items: [{ sourceId, brand: '瑞幸', category: 'tea', action: '新品上新', quoteId: 'Q1', eventDate: date, dateQuote: article.body }], focusId: sourceId, followupIds: [sourceId] });
-    const summary = JSON.stringify(Object.fromEntries(Object.entries({ focus: '瑞幸在中国内地推出咖啡新品，可关注新品如何在门店呈现。', observation: '本期咖啡新品已在内地门店推出，现有材料未披露具体配方。', idea: '可尝试比较新品菜单信息的呈现方式，测试顾客能否理解产品特点。', followup: '继续核实具体产品名称、售价和活动持续时间，补齐决策信息。' }).map(([key, text]) => [key, { text, sources: [sourceId] }])));
+    const selection = JSON.stringify({ items: [{ sourceId, brand: '瑞幸', category: 'tea', action: '新品上新', productName:'桂花拿铁', quoteId: 'Q1', eventDate: date, dateQuote: article.body }], focusId: sourceId, followupIds: [sourceId] });
+    const summary = JSON.stringify(Object.fromEntries(Object.entries({ focus: '瑞幸在中国内地推出咖啡新品，可关注新品如何在门店呈现。', observation: '本期咖啡新品已在内地门店推出，现有材料未披露具体配方。', idea: '可尝试比较新品菜单信息的呈现方式，测试顾客能否理解产品特点。', followup: '继续核实桂花拿铁售价和活动持续时间，补齐决策信息。' }).map(([key, text]) => [key, { text, sources: [sourceId] }])));
     const calls = path.join(dir, 'calls.jsonl');
     const executable = path.join(dir, 'fake-codex.cjs');
     fs.writeFileSync(executable, `#!/usr/bin/env node

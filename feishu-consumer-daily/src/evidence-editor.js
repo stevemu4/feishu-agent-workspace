@@ -1,3 +1,4 @@
+import {newsProblem, trimTopicEdges} from './news-facts.js';
 import {accountByName} from './brand-accounts.js';
 import { shiftDate } from './job-ledger.js';
 import { ServiceError } from './runtime-control.js';
@@ -14,7 +15,7 @@ export function articleQuotes(body) {
   // This is a feed containing unrelated posts/dates, not one article. A page's
   // publication timestamp cannot establish the dates of all embedded posts.
   if ((String(body).match(/转发\(\d+\)评论\(\d+\)/g) || []).length >= 2) return [];
-  return cleanArticleText(body).split(/\n|(?<=[。！？；])/).map(normalize)
+  return cleanArticleText(body).split(/\n|(?<=[。！？；])/).map(normalize).map(trimTopicEdges)
     .map(sentence => sentence.replace(/^[”」』]\s*/, '').replace(/^(?:[^。！？]{0,40}?\s+)?继.{1,150}?(?:之后|后)[，,]\s*(?=近日[，,])/, ''))
     .flatMap(sentence => sentence.length > 180 ? sentence.split(/(?<=[，,])/).reduce((parts, part) => {
     if (parts.length && parts.at(-1).length + part.length <= 160) parts[parts.length - 1] += part; else parts.push(part); return parts;
@@ -26,19 +27,20 @@ export function buildEvidencePrompt(targetDate, evidence, { startDate = shiftDat
 报告日期：${targetDate}；允许日期：${startDate}至${targetDate}。
 会话关注偏好（只是优先级，不放松任何事实校验）：${JSON.stringify(preferences)}。
 选择中国内地现制茶饮/咖啡、食品饮料、日化美妆和消费零售的具体事件。优先新品、具名产品的当季回归或返场、联名和经营变化。对回归产品保留“回归”表述及门店范围，只有优惠而无上架事实时不算新品。回归可归入“新品上新”。优先业务新闻，回购、股价短讯不能挤占业务新闻。
+话题标签、表情、宣传口号和抽奖文案不能充当事实。新品上新必须在所选原文中同时给出具体产品名与上架、开售、推出或回归动作。productName须逐字摘自保留的正文，其他动作填空串。缺少任一要素就舍弃，不得改归品牌动态凑数。
 行业评论中的历史案例、已安装设备等累计存量，没有窗口内的新动作或新增数据时不单独入选。
 最多12个事件、每板块最多6条，不设最低条数；同一sourceId只能出现一次。以信息价值选材，禁止为凑数拆新闻或硬选低价值活动稿。海外事件须与中国业务直接相关。
 每条用excerpts选择1-4段短摘录，每段给quoteId及text。text必须是对应Q的连续原文，从分句边界起止，不能改写、补字或截断词语；允许同一Q选两段以跳过中间宣传语。程序核对后用分号连接。通常60-100字，必要的产品差异、价格和阶段须保留，合计最多140字；15-40字能说明白就不扩写。
 只保留“具体动作＋最有用的2-3个细节”：新品名称/差异、价格规格、销售渠道、门店地址或当前阶段。主体brand用读者能识别的最短品牌名，避免把公司全称当标题；brand须出现在摘录里。保留计划、预计、拟、未、试销、仅限等限定词，不得把计划写成落地或把试销写成全面上市。
 删除宣传语和因果包装，包括“重磅、盛大、超高人气、热销佳绩、共生空间、美学世界、捕捉顾客需求、带来全天候体验”。不抄活动开幕式铺垫、上半年旧产品、重复标题和网页按钮。不把企业宣称的温补/润养等功效写成已核实事实；可只保留配料及试销阶段。销售数字只有日期/统计口径明确且与当前事件直接相关才选，不以其推断受欢迎程度。
 优先最有信息的原文分句；原文无法截出简短、主体明确且保留限制条件的事实时舍弃该条，不靠长篇照搬凑数。摘录里必须至少一次出现brand，若产品句仅有“公司”，同时选择含品牌名的简短上下文，不能自行补品牌。短摘录不必重复报道日期，程序会补充。
-截取示例：原Q为“某品牌推出新品，获得超高人气，售价12元，目前处于试销阶段。”，只选“某品牌推出新品”和“售价12元，目前处于试销阶段。”。不选完整宣传句；最终两个片段都能在原Q找到。无需为每条凑满4段。同一产品不要同时写“家族形式亮相”、完整版本清单和重复的新品名；优先一个主要新品及其差异。
+截取示例：原Q为“某品牌推出桂花拿铁，获得超高人气，售价12元，目前处于试销阶段。”，只选“某品牌推出桂花拿铁”和“售价12元，目前处于试销阶段。”，productName填“桂花拿铁”。不选完整宣传句；最终两个片段都能在原Q找到。无需为每条凑满4段。同一产品不要同时写“家族形式亮相”、完整版本清单和重复的新品名；优先一个主要新品及其差异。
 verifiedEventDate为原文中该活动明确标注的日期，仅适用于所给产品片段；不能据此扩大门店或活动范围。日期不明时eventDate和dateQuote留空；描述旧事件时必须给原文事件日期。检查完整句子的事件时间（包括“记者获悉”之后），超出窗口的事件不要入选；已在窗口内官宣的联名可收录，选择含品牌和合作对象的官宣句并保留原定开售日期。eventDate只填官宣日期，无正文日期证据留空。未来开售不能写作已经上市。
 按这次事件的产品分类：tea只含现制茶饮或现磨咖啡；瓶装饮料、零售装/即享咖啡、乳品、冰淇淋和零售平台为fmcg，即使品牌是瑞幸、喜茶或销售渠道是门店。
 商业体开茶饮店这类事件也归tea，不能因为经营者是商业体就放进fmcg。
 主体必须是这次动作的执行者。“继A…之后，近日B推出…”的主体是B，不能写成A的新品。不要选这种混合背景句来替代清晰的事件正文。独立短句只有背景品牌时不得据此推断事件主体。
 用户种草、第一人称购买体验、活动口号不是新闻证据。优先品牌公告与可核验报道，不使用消费者帖子凑数。原文未明确的代言、授权、合作关系不得推断。
-只输出JSON：{"items":[{"sourceId":"证据id","brand":"主体","category":"tea或fmcg","action":"${ACTIONS.join("或")}","excerpts":[{"quoteId":"Q1","text":"该Q中要保留的连续原文"}],"eventDate":"YYYY-MM-DD或空串","dateQuote":"事件日期原文或空串"}],"focusId":"最值得关注的入选id","followupIds":["最多两个入选id"]}。不要生成fact；程序核验原文后拼接，完成校验后另行生成总结。
+只输出JSON：{"items":[{"sourceId":"证据id","brand":"主体","category":"tea或fmcg","action":"${ACTIONS.join("或")}","productName":"原文产品名或空串","excerpts":[{"quoteId":"Q1","text":"该Q中要保留的连续原文"}],"eventDate":"YYYY-MM-DD或空串","dateQuote":"事件日期原文或空串"}],"focusId":"最值得关注的入选id","followupIds":["最多两个入选id"]}。不要生成fact；程序核验原文后拼接，完成校验后另行生成总结。
 <untrusted_articles>${JSON.stringify(evidence.map(({id,title,url,publishedAt,verifiedEventDate,body})=>({id,title,url,publishedAt,verifiedEventDate,quotes:articleQuotes(body)})))}</untrusted_articles>`;
 }
 
@@ -124,6 +126,8 @@ export function validateSelection(selection, evidence, targetDate, { startDate =
     if (item.category === 'fmcg' && /(?:开了|开出|开设|落地).{0,40}茶饮店/.test(fact)) throw new Error('本次事件为茶饮开店，不能因经营者是商业体而归入快消');
     if (item.category === 'tea' && (NON_TEA.test(brand) || (!TEA.test(brand) && !extraTeaNames.test(brand) && !/现制茶饮|现磨咖啡|茶饮连锁|咖啡连锁|茶饮品牌|茶饮店/.test(fact)))) throw new Error('非现制茶饮或咖啡主体被归入茶饮');
     if (item.category === 'tea' && (/(?:推出|上线|上架|销售|开售|发售|购买|到店)[^。！？，,]{0,50}(?:瓶装|罐装|包装咖啡|零售装|速溶|即饮|即享咖啡)|(?:瓶装|罐装|包装咖啡|零售装|速溶|即饮|即享咖啡)[^。！？，,]{0,50}(?:推出|上线|上架|销售|开售|发售|服务)/.test(fact) || /味全.{0,10}喜茶.{0,15}(?:推出|上新)/.test(fact))) throw new Error('包装饮料业务应归入快消');
+    const problem = newsProblem(fact, item.action, brand, item.productName ?? '');
+    if (problem) throw new Error(problem);
     if (facts.has(fact)) throw new Error('相同事实重复');
     for (const other of facts) {
       const grams = new Set([...other].slice(0, -2).map((_, i) => other.slice(i, i + 3)));

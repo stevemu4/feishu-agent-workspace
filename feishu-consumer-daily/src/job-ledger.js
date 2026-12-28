@@ -1,3 +1,4 @@
+import { assertConsumerReportQuality } from './safety.js';
 import { prepareReportForDelivery } from './safe-log.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -191,6 +192,11 @@ export async function processJob(ledger, id, { generate, send, onFailure = () =>
         const report = prepareReportForDelivery(await generate());
         if (!report?.trim()) throw new Error('日报正文为空');
         state = ledger.update(id, { report, status: 'ready' });
+      }
+      // Recheck stored retries before marking a delivery attempt or calling Feishu.
+      if (state.kind === 'daily') {
+        try { assertConsumerReportQuality(state.report, state.date); }
+        catch (error) { error.stage = 'quality'; throw error; }
       }
       // Generation or laptop sleep may cross noon; check again immediately before sending.
       const stopped = expireIfDue();
