@@ -1,3 +1,4 @@
+import {officialContext} from './official-product.js';
 import {contentWritesAllowed,withoutContentWrites} from './content-context.js';
 import { publishableUrl } from './public-url.js';
 export { publishableUrl } from './public-url.js';
@@ -206,7 +207,7 @@ export async function fetchArticle(url, { cacheDir, read = readPublicPage, fallb
       const response = reader === 'deepseek' ? await fallbackRead(url) : await read(reader === 'direct' ? url : `https://r.jina.ai/${url}`);
       const article = parseArticle(response.text, reader === 'direct' ? response.url : url);
       if (!['article', 'authoritative'].includes(classifySourceUrl(article.url).level)) throw new Error('重定向后不是文章');
-      if (article.body.length < 120 || !article.title || !(article.publishedAt || article.verifiedEventDate) || /验证您是人类|Access Denied|Just a moment|验证码|请完成安全验证/i.test(article.title)) throw new Error('原文或发布日期不可核验');
+      if ((article.body.length < 120 && !officialContext(article)) || !article.title || !(article.publishedAt || article.verifiedEventDate) || /验证您是人类|Access Denied|Just a moment|验证码|请完成安全验证/i.test(article.title)) throw new Error('原文或发布日期不可核验');
       if (looksGarbled(article.title) || looksGarbled(article.body)) throw new Error('原文编码无法识别');
       const evidence = { schema: isSinaPost(url) ? 4 : 3, ...article, url: publishableUrl(article.url), reader, fetchedAt: Date.now() };
       if (file && contentWritesAllowed()) atomicJson(file, evidence);

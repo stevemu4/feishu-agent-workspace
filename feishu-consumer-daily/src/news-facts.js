@@ -31,7 +31,8 @@ export function newsProblem(fact, action, brand, productName) {
   if (withoutTopics(fact) !== fact) return '短摘录含话题标签，请改选独立原文事实';
   const text = fact.replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu,'').trim();
   if (!/[\p{L}\p{N}]/u.test(text.replaceAll(brand,''))) return '短摘录缺少事实内容';
-  if (action !== '新品上新') return '';
+  if (action !== '新品上新' && action !== '新品回归') return '';
+  if (action === '新品回归' && !/回归|返场|重新上架/.test(text)) return '短摘录缺少回归事实';
   if (productName !== undefined) {
     const name = typeof productName === 'string' ? productName.trim() : '';
     const specific = name.replaceAll(brand,'').replace(/[「」“”『』【】《》\s]/g,'');

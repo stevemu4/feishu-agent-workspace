@@ -67,7 +67,7 @@ test('account discovery ignores a launch keyword present only in a topic',async(
   assert.deepEqual(results.map(x=>x.url),['https://sina.cn/news/detail/2.html']);
 });
 
-test('short teaser lines cannot leave a long topic list as the only evidence',()=>{
+test('short teaser without verified account or announcement cannot leave a topic list as the only evidence',()=>{
   const body=['还是那个熟悉的香气、','1点点【大橘大绿】🍊','📅 12月28日',tags+' #点门人集合# #1点点好喝好喝1点点#'].join('\n');
   assert.deepEqual(articleQuotes(body),[]);
   assert.throws(()=>filterSelection({items:[{...item,excerpts:[{quoteId:'Q1',text:tags}]}]},[source(body)],date),/没有通过/);

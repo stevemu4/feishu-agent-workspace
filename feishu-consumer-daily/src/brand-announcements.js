@@ -1,3 +1,4 @@
+import {datedProductLead} from './official-product.js';
 import {withoutTopics} from './news-facts.js';
 import {htmlToText, readPublicPage} from './article-evidence.js';
 import {beijingDate, shiftDate} from './job-ledger.js';
@@ -5,7 +6,7 @@ import {sourceMatches} from './preferences.js';
 import {mapWithConcurrency} from './safety.js';
 import {brandAccounts} from './brand-accounts.js';
 
-const launch = /联名|联动|合作款|上新|新品|回归|返场|新上市|新口味|新系列|季节限定/;
+const launch = /联名|联动|合作款|回来了|回来啦|上新|新品|回归|返场|新上市|新口味|新系列|季节限定/;
 const sale = /上新|开售|发售|上市|上架|首发|门店.{0,6}上线/;
 const dateInPost = /\d{1,2}\s*[月./]\s*\d{1,2}/;
 
@@ -27,7 +28,7 @@ function datedPosts(html, profile, startDate, endDate, excluded) {
     const publishedAt = card.match(/class="time">(\d{4}-\d{2}-\d{2}) /)?.[1];
     if (author !== profile.account || !publishedAt || publishedAt < startDate || publishedAt > endDate) continue;
     const snippet = withoutTopics(htmlToText(card.match(/class="post-text">([\s\S]*?)<\/div>/)?.[1] || '')).trim();
-    if (!launch.test(snippet)) continue;
+    if (!launch.test(snippet) && !datedProductLead(snippet)) continue;
     if (profile.productNames && !profile.productNames.some(name => snippet.toLowerCase().includes(name.toLowerCase()))) continue;
     const url = new URL(path,'https://sina.cn').href;
     if (excluded.has(url)) continue;
